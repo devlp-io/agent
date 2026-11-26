@@ -33,11 +33,14 @@ def _gui_home() -> pathlib.Path:
 
 def _gui_healthy(host: str, port: int, timeout: float = 0.6) -> bool:
     import urllib.request
-    try:
-        with urllib.request.urlopen(f"http://{host}:{port}/api/v2/health", timeout=timeout) as r:
-            return 200 <= getattr(r, "status", 0) < 500
-    except Exception:
-        return False
+    for path in ("/api/health", "/api/v2/health"):
+        try:
+            with urllib.request.urlopen(f"http://{host}:{port}{path}", timeout=timeout) as r:
+                if 200 <= getattr(r, "status", 0) < 500:
+                    return True
+        except Exception:
+            pass
+    return False
 
 
 def _gui_pid() -> int | None:
@@ -57,7 +60,7 @@ def run_gui(args: list[str]) -> int:
     import webbrowser
 
     host = "127.0.0.1"
-    port = int(os.environ.get("AG_GUI_PORT", "8788"))
+    port = int(os.environ.get("SOMSCAN_PORT", os.environ.get("AG_GUI_PORT", "8787")))
     open_browser = True
     sub = args[0].lower() if args else ""
     flags = args[1:] if sub in ("start", "run", "serve", "stop", "kill", "status") else args
@@ -108,40 +111,64 @@ def run_gui(args: list[str]) -> int:
         print(f"[gui] already running · http://{browse_host}:{port}/gui")
         return 0
 
-    webgui = HERE / "webgui"
-    if not (webgui / "server.py").exists():
-        print("[gui] webgui/server.py is missing from this checkout.")
-        return 1
-    try:
-        import fastapi  # noqa: F401
-        import uvicorn  # noqa: F401
-        import multipart  # noqa: F401
-    except Exception:
-        print("[gui] web console packages are missing.")
-        print("      Run: somscan setup")
-        return 1
-    dist = webgui / "dist" / "index.html"
-    if not dist.exists():
-        npm = shutil.which("npm")
-        if not npm:
-            print("[gui] frontend not built and npm is missing.")
-            print("      Install Node 18+ then run: cd webgui && npm install && npm run build")
+    # Prefer the ARTEX-based SOM-SCAN Go backend + Next.js console when available.
+    go_bin = None
+    for cand in (
+        HERE / "dist" / ("somscan-server.exe" if os.name == "nt" else "somscan-server"),
+        HERE / "dist" / ("artex.exe" if os.name == "nt" else "artex"),
+        HERE / ("somscan-server.exe" if os.name == "nt" else "somscan-server"),
+    ):
+        if cand.exists():
+            go_bin = str(cand)
+            break
+
+    go_exe = shutil.which("go")
+    env = os.environ.copy()
+    env.setdefault("SOMSCAN_PERSONA", str(HERE / "persona.md"))
+
+    if go_bin:
+        cmd = [go_bin, "--addr", f"{bind}:{port}"]
+        url = f"http://{browse_host}:{port}"
+    elif go_exe and (HERE / "cmd" / "artex" / "main.go").exists():
+        tags = ["-tags", "embedui"] if (HERE / "server" / "webui" / "dist" / "index.html").exists() else []
+        cmd = [go_exe, "run", *tags, "./cmd/artex", "--addr", f"{bind}:{port}"]
+        url = f"http://{browse_host}:{port}"
+    else:
+        webgui = HERE / "webgui"
+        if not (webgui / "server.py").exists():
+            print("[gui] neither SOM-SCAN Go server binary nor webgui/server.py is available.")
             return 1
-        if not (webgui / "node_modules").exists():
-            print("[gui] installing frontend dependencies (first run)…")
-            r = subprocess.run([npm, "install"], cwd=str(webgui))
-            if r.returncode != 0:
-                print("[gui] npm install failed — check the output above")
+        try:
+            import fastapi  # noqa: F401
+            import uvicorn  # noqa: F401
+            import multipart  # noqa: F401
+        except Exception:
+            print("[gui] web console packages are missing.")
+            print("      Run: somscan setup")
+            return 1
+        dist = webgui / "dist" / "index.html"
+        if not dist.exists():
+            npm = shutil.which("npm")
+            if not npm:
+                print("[gui] frontend not built and npm is missing.")
+                print("      Install Node 18+ then run: cd webgui && npm install && npm run build")
                 return 1
-        print("[gui] building frontend (first run)…")
-        r = subprocess.run([npm, "run", "build"], cwd=str(webgui))
-        if r.returncode != 0 or not dist.exists():
-            print("[gui] build failed — check the output above")
-            return 1
+            if not (webgui / "node_modules").exists():
+                print("[gui] installing frontend dependencies (first run)…")
+                r = subprocess.run([npm, "install"], cwd=str(webgui))
+                if r.returncode != 0:
+                    print("[gui] npm install failed — check the output above")
+                    return 1
+            print("[gui] building frontend (first run)…")
+            r = subprocess.run([npm, "run", "build"], cwd=str(webgui))
+            if r.returncode != 0 or not dist.exists():
+                print("[gui] build failed — check the output above")
+                return 1
+        cmd = [sys.executable, str(webgui / "server.py"), "--host", bind, "--port", str(port)]
+        url = f"http://{browse_host}:{port}/gui"
 
     log_path = _gui_home() / "gui.log"
     log = open(log_path, "ab", buffering=0)
-    cmd = [sys.executable, str(webgui / "server.py"), "--host", bind, "--port", str(port)]
     kwargs = {}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -149,7 +176,7 @@ def run_gui(args: list[str]) -> int:
         kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
-            cmd, cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=log, stderr=log, **kwargs
+            cmd, cwd=str(HERE), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **kwargs
         )
     except Exception as e:
         print(f"[gui] failed to start: {e}")
@@ -165,7 +192,6 @@ def run_gui(args: list[str]) -> int:
             break
         time.sleep(0.25)
 
-    url = f"http://{browse_host}:{port}/gui"
     if ok:
         print(f"[gui] SOM-SCAN web console: {url}")
         print(f"[gui] pid {proc.pid} · log {log_path}")
@@ -279,6 +305,44 @@ def main():
             print(get_full_version())
             return
 
+        # Help flag (works without textual installed)
+        if "-h" in args or "--help" in args:
+            print(f"""{get_full_version()} - Autonomous Security Assessment Agent
+
+Usage:
+  somscan                         Launch interactive Terminal UI
+  somscan --scan <target>         Launch assessment in interactive TUI
+  somscan -n, --headless <target> Launch direct non-interactive scan (headless/CLI stream)
+  somscan --scan <target> -n      Direct non-interactive scan on target
+  somscan --resume [-n]           Resume previous assessment (interactive or -n)
+  somscan gui [start|stop|status] Web console (background, prints URL)
+  somscan -v, --version       Display current version
+  somscan -h, --help          Show this help message
+
+Inside SOM-SCAN TUI:
+  /help       List available commands and navigation shortcuts
+  /phase      Inspect active phase: what's done, what's next move
+  /subagent   Dispatch specialist subagent (recon/audit/validation)
+  /payload    Generate weaponized evasive payload (xss/sqli/ssrf/rce/ssti/nosqli)
+  /new        Start fresh assessment session, archive previous scan & clear chat
+  /key        Set or update API key (/key sk-...)
+  /env        View API keys and environment status
+  /model      View or switch active AI model (deepseek-chat, gemini, etc.)
+  /scan       Initiate security scan on target
+  /attack     Launch exploit and foothold phase on scan findings
+  /resume     Resume previous scan
+  /tools      Check security tool catalog or status
+  /install    Install security tool (/install <name>)
+  /file       File manager: create, view, list, delete
+  /cancel     Interrupt active task or command (or Ctrl+C)
+  /clear      Clear conversation viewport
+  /long       Expand full command output
+  /short      Collapse long command outputs
+  /copy       Export session history to clipboard & log
+  /quit       Exit SOM-SCAN (or Ctrl+Q)
+""")
+            return
+
         # Pre-install tools flag
         if "--preinstall-tools" in args or "--preinstall" in args:
             flag = "--preinstall-tools" if "--preinstall-tools" in args else "--preinstall"
@@ -340,45 +404,6 @@ def main():
                 run_headless(target, resume=True)
             else:
                 run_tui(initial_input=f"/resume {target}".strip())
-            return
-
-        # Help flag
-        if "-h" in args or "--help" in args:
-            print(f"""{get_full_version()} - Autonomous Red Team & Security Assessment Agent
-
-Usage:
-  somscan                         Launch interactive Terminal UI
-  somscan --scan <target>         Launch assessment in interactive TUI
-  somscan -n, --headless <target> Launch direct non-interactive scan (headless/CLI stream)
-  somscan --scan <target> -n      Direct non-interactive scan on target
-  somscan --resume [-n]           Resume previous assessment (interactive or -n)
-  somscan gui [start|stop|status] Web console (background, prints URL)
-  somscan -v, --version       Display current version
-  somscan -h, --help          Show this help message
-
-Inside SOM-SCAN TUI:
-  /help       List available commands and navigation shortcuts
-  /phase      Inspect active phase: what's done, what's next move
-  /subagent   Dispatch specialist subagent (recon/exploit/malware/reversing/webaudit)
-  /malware    Malware Lab: craft weaponized shellcode, loaders, stagers, obfuscate
-  /payload    Generate weaponized evasive payload (xss/sqli/ssrf/rce/ssti/nosqli)
-  /new        Start fresh assessment session, archive previous scan & clear chat
-  /key        Set or update API key (/key sk-...)
-  /env        View API keys and environment status
-  /model      View or switch active AI model (deepseek-chat, gemini, etc.)
-  /scan       Initiate security scan on target
-  /attack     Launch exploit and foothold phase on scan findings
-  /resume     Resume previous scan
-  /tools      Check security tool catalog or status
-  /install    Install security tool (/install <name>)
-  /file       File manager: create, view, list, delete
-  /cancel     Interrupt active task or command (or Ctrl+C)
-  /clear      Clear conversation viewport
-  /long       Expand full command output
-  /short      Collapse long command outputs
-  /copy       Export session history to clipboard & log
-  /quit       Exit SOM-SCAN (or Ctrl+Q)
-""")
             return
 
         # Direct task or query: headless or interactive TUI
