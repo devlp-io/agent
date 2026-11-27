@@ -819,11 +819,7 @@ func (s *Server) adminAdjustCredits(w http.ResponseWriter, r *http.Request) {
 			desc = fmt.Sprintf("Admin debit (-$%.2f)", -req.AmountUSD)
 		}
 	}
-	txType := "admin_credit"
-	if micros < 0 {
-		txType = "admin_debit"
-	}
-	next, err := pg.AddCreditsIdempotent(r.Context(), targetID, txType, micros, desc, nil, "")
+	next, err := pg.AddCreditsIdempotent(r.Context(), targetID, "admin_adjust", micros, desc, nil, "")
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
