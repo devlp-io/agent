@@ -187,10 +187,14 @@ func signJWT(key []byte) (string, error) {
 
 // signJWTVersion issues a 7-day HS256 token bound to a password version.
 func signJWTVersion(key []byte, version int64) (string, error) {
+	return signUserJWTVersion(key, "SOM-SCAN", version)
+}
+
+func signUserJWTVersion(key []byte, subject string, version int64) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		Pwd: version,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   "SOM-SCAN",
+			Subject:   subject,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
@@ -337,7 +341,7 @@ func hostWithPort(host, scheme string) string {
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || p == "/api/platform/payments/webhook" || p == "/api/cli/connect" {
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || p == "/api/platform/payments/webhook" || p == "/api/cli/connect" || p == "/api/cli/login" {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -656,6 +660,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		return
 	}
 	if req.Username != "SOM-SCAN" && req.Username != "ARTEX" {
+		if s.m != nil && s.m.PG() != nil {
+			u, pwHash, err := s.m.PG().GetPlatformUserByUsername(req.Username)
+			if err == nil && pwHash != "" && bcrypt.CompareHashAndPassword([]byte(pwHash), []byte(req.Password)) == nil {
+				if u.Status != "active" {
+					writeErr(w, 403, "Account suspended")
+					return
+				}
+				s.loginLimit.reset(ip)
+				if s.pwdState.Load() == pwdUnreadable {
+					s.loadPasswordVersion()
+				}
+				tok, err := signUserJWTVersion(s.jwtKey, u.ID, s.pwdVersion.Load())
+				if err != nil {
+					writeErr(w, 500, "token generation failed")
+					return
+				}
+				writeJSON(w, 200, map[string]any{"token": tok, "user": u})
+				return
+			}
+		}
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
@@ -686,4 +710,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		return
 	}
 	writeJSON(w, 200, map[string]any{"token": tok})
+}
+
+func (s *Server) seedDefaultDevAdmin() {
+	if s.m == nil || s.m.PG() == nil {
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("11lp"), bcrypt.DefaultCost)
+	if err != nil {
+		return
+	}
+	if err := s.m.PG().SeedAdminAccount(s.ctx, "devlp", string(hash)); err != nil {
+		log.Printf("[auth] seed default devlp admin failed: %v", err)
+	}
 }

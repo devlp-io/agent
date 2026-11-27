@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -35,6 +37,7 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 
 	// Remote CLI endpoints (device token or connect token)
 	mux.HandleFunc("POST /api/cli/connect", s.cliConnect)
+	mux.HandleFunc("POST /api/cli/login", s.cliLogin)
 	mux.HandleFunc("GET /api/cli/me", s.cliMe)
 	mux.HandleFunc("GET /api/cli/tasks", s.cliTasks)
 	mux.HandleFunc("POST /api/cli/tasks/{id}/events", s.cliTaskEvents)
@@ -42,8 +45,12 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 	// Admin Console APIs (enforced server-side via requireAdmin)
 	mux.HandleFunc("GET /api/admin/overview", s.adminOverview)
 	mux.HandleFunc("GET /api/admin/users", s.adminListUsers)
+	mux.HandleFunc("POST /api/admin/users", s.adminCreateUser)
+	mux.HandleFunc("GET /api/admin/users/{id}", s.adminGetUser)
 	mux.HandleFunc("PATCH /api/admin/users/{id}", s.adminUpdateUser)
 	mux.HandleFunc("POST /api/admin/users/{id}/credits", s.adminAdjustCredits)
+	mux.HandleFunc("POST /api/admin/users/{id}/connect-token", s.adminCreateUserConnectToken)
+	mux.HandleFunc("POST /api/admin/users/{id}/devices", s.adminAddUserDevice)
 	mux.HandleFunc("GET /api/admin/billing", s.adminBilling)
 	mux.HandleFunc("GET /api/admin/pricing", s.adminListPricing)
 	mux.HandleFunc("POST /api/admin/pricing", s.adminUpsertPricing)
@@ -51,6 +58,7 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/tasks/{id}/cancel", s.adminCancelTask)
 	mux.HandleFunc("GET /api/admin/devices", s.adminListDevices)
 	mux.HandleFunc("POST /api/admin/devices/{id}/revoke", s.adminRevokeDevice)
+	mux.HandleFunc("DELETE /api/admin/devices/{id}", s.adminDeleteDevice)
 	mux.HandleFunc("GET /api/admin/audit-logs", s.adminAuditLogs)
 }
 
@@ -554,6 +562,56 @@ func (s *Server) cliTaskEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
+func (s *Server) cliLogin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, s.trustedProxies)
+	if wait := s.loginLimit.allow("cli_login:" + ip); wait > 0 {
+		writeErr(w, 429, "Too many login attempts, please wait")
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	var req struct {
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		DeviceID   string `json:"device_id"`
+		DeviceName string `json:"device_name"`
+		OS         string `json:"os"`
+		Arch       string `json:"arch"`
+	}
+	if err := decode(w, r, &req); err != nil || strings.TrimSpace(req.Username) == "" || req.Password == "" {
+		writeErr(w, 400, "username and password are required")
+		return
+	}
+	u, pwHash, err := pg.GetPlatformUserByUsername(req.Username)
+	if err != nil || pwHash == "" || bcrypt.CompareHashAndPassword([]byte(pwHash), []byte(req.Password)) != nil {
+		writeErr(w, 401, "Incorrect username or password")
+		return
+	}
+	if u.Status != "active" {
+		writeErr(w, 403, "Account suspended")
+		return
+	}
+	rawTok, _, err := pg.CreateCLIConnectToken(u.ID, 5*time.Minute)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	devTok, _, dev, err := pg.ExchangeCLIConnectToken(r.Context(), rawTok, req.DeviceID, req.DeviceName, req.OS, req.Arch)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.loginLimit.reset("cli_login:" + ip)
+	pg.InsertAuditLog(u.ID, "cli.device.login", "cli_device", dev.DeviceID, dev.DeviceName, ip)
+	writeJSON(w, 200, map[string]any{
+		"device_token": devTok,
+		"device":       dev,
+		"user":         u,
+	})
+}
+
 // ── Admin Console Handlers ───────────────────────────────────────────────────
 
 func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
@@ -601,6 +659,84 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"users": users})
 }
 
+func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
+	admin, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	var req struct {
+		Username          string  `json:"username"`
+		Password          string  `json:"password"`
+		Email             string  `json:"email"`
+		DisplayName       string  `json:"display_name"`
+		Role              string  `json:"role"`
+		InitialCreditsUSD float64 `json:"initial_credits_usd"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, "invalid body")
+		return
+	}
+	if strings.TrimSpace(req.Username) == "" || len(req.Password) < 4 {
+		writeErr(w, 400, "username and password (min 4 characters) are required")
+		return
+	}
+	if len(req.Password) > maxPasswordBytes {
+		writeErr(w, 400, "password too long")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, 500, "password encryption failed")
+		return
+	}
+	initMicros := int64(req.InitialCreditsUSD * float64(db.MicrosPerDollar))
+	u, err := pg.CreateLocalPlatformUser(r.Context(), req.Username, req.Email, req.DisplayName, string(hash), req.Role, initMicros)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	pg.InsertAuditLog(admin.UserID, "admin.user.created", "user", u.ID, fmt.Sprintf("username=%s role=%s", u.Username, u.Role), clientIP(r, s.trustedProxies))
+	writeJSON(w, 201, map[string]any{"user": u})
+}
+
+func (s *Server) adminGetUser(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	targetID := r.PathValue("id")
+	u, err := pg.GetPlatformUser(targetID)
+	if err != nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	txs, _ := pg.ListUserTransactions(targetID, 50)
+	usage, _ := pg.ListUserUsage(targetID, 50)
+	devs, _ := pg.ListCLIDevices(targetID)
+	allTasks, _ := pg.ListTasks()
+	var userTasks []*db.Task
+	for _, t := range allTasks {
+		owner, _ := pg.GetTaskOwner(t.ID)
+		if owner == targetID {
+			userTasks = append(userTasks, t)
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"user":         u,
+		"transactions": txs,
+		"usage":        usage,
+		"devices":      devs,
+		"tasks":        userTasks,
+	})
+}
+
 func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	admin, ok := s.requireAdmin(w, r)
 	if !ok {
@@ -612,19 +748,36 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	targetID := r.PathValue("id")
 	var req struct {
-		Role   string `json:"role"`
-		Status string `json:"status"`
+		Username    string `json:"username"`
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name"`
+		Role        string `json:"role"`
+		Status      string `json:"status"`
+		Password    string `json:"password"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, "invalid body")
 		return
 	}
-	if err := pg.UpdatePlatformUserAdmin(targetID, req.Role, req.Status); err != nil {
+	var newHash string
+	if req.Password != "" {
+		if len(req.Password) < 4 || len(req.Password) > maxPasswordBytes {
+			writeErr(w, 400, "password must be 4-72 bytes")
+			return
+		}
+		h, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		if err != nil {
+			writeErr(w, 500, "password encryption failed")
+			return
+		}
+		newHash = string(h)
+	}
+	u, err := pg.UpdatePlatformUserProfile(targetID, req.Username, req.Email, req.DisplayName, req.Role, req.Status, newHash)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	pg.InsertAuditLog(admin.UserID, "admin.user.updated", "user", targetID, fmt.Sprintf("role=%s status=%s", req.Role, req.Status), clientIP(r, s.trustedProxies))
-	u, _ := pg.GetPlatformUser(targetID)
+	pg.InsertAuditLog(admin.UserID, "admin.user.updated", "user", targetID, fmt.Sprintf("role=%s status=%s pw_reset=%v", u.Role, u.Status, newHash != ""), clientIP(r, s.trustedProxies))
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
@@ -647,17 +800,98 @@ func (s *Server) adminAdjustCredits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	micros := int64(req.AmountUSD * float64(db.MicrosPerDollar))
+	if micros < 0 {
+		u, err := pg.GetPlatformUser(targetID)
+		if err != nil {
+			writeErr(w, 404, "user not found")
+			return
+		}
+		if u.CreditBalanceMicros+micros < 0 {
+			writeErr(w, 400, fmt.Sprintf("cannot debit $%.2f: available balance is $%.2f", -req.AmountUSD, float64(u.CreditBalanceMicros)/float64(db.MicrosPerDollar)))
+			return
+		}
+	}
 	desc := strings.TrimSpace(req.Description)
 	if desc == "" {
-		desc = fmt.Sprintf("Admin adjustment ($%.2f)", req.AmountUSD)
+		if micros > 0 {
+			desc = fmt.Sprintf("Admin credit (+$%.2f)", req.AmountUSD)
+		} else {
+			desc = fmt.Sprintf("Admin debit (-$%.2f)", -req.AmountUSD)
+		}
 	}
-	next, err := pg.AddCreditsIdempotent(r.Context(), targetID, "admin_adjust", micros, desc, nil, "")
+	txType := "admin_credit"
+	if micros < 0 {
+		txType = "admin_debit"
+	}
+	next, err := pg.AddCreditsIdempotent(r.Context(), targetID, txType, micros, desc, nil, "")
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	pg.InsertAuditLog(admin.UserID, "admin.credits.adjusted", "user", targetID, fmt.Sprintf("amount_micros=%d desc=%s", micros, desc), clientIP(r, s.trustedProxies))
 	writeJSON(w, 200, map[string]any{"balance_micros": next})
+}
+
+func (s *Server) adminCreateUserConnectToken(w http.ResponseWriter, r *http.Request) {
+	admin, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	targetID := r.PathValue("id")
+	u, err := pg.GetPlatformUser(targetID)
+	if err != nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	tok, exp, err := pg.CreateCLIConnectToken(targetID, 30*time.Minute)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	pg.InsertAuditLog(admin.UserID, "admin.cli.token_created", "user", targetID, "Generated CLI connect token for user", clientIP(r, s.trustedProxies))
+	profile := u.Username
+	if profile == "" {
+		profile = u.Email
+	}
+	writeJSON(w, 200, map[string]any{
+		"token":      tok,
+		"expires_at": exp,
+		"profile":    profile,
+		"command":    fmt.Sprintf("somscan connect --token %s --profile %s", tok, profile),
+	})
+}
+
+func (s *Server) adminAddUserDevice(w http.ResponseWriter, r *http.Request) {
+	admin, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	targetID := r.PathValue("id")
+	if _, err := pg.GetPlatformUser(targetID); err != nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	var req struct {
+		DeviceName string `json:"device_name"`
+		OS         string `json:"os"`
+		Arch       string `json:"arch"`
+	}
+	_ = decode(w, r, &req)
+	devTok, dev, err := pg.AdminAddCLIDevice(r.Context(), targetID, req.DeviceName, req.OS, req.Arch)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	pg.InsertAuditLog(admin.UserID, "admin.cli.device_added", "cli_device", strconv.FormatInt(dev.ID, 10), fmt.Sprintf("user=%s name=%s", targetID, dev.DeviceName), clientIP(r, s.trustedProxies))
+	writeJSON(w, 201, map[string]any{"device": dev, "device_token": devTok})
 }
 
 func (s *Server) adminBilling(w http.ResponseWriter, r *http.Request) {
@@ -811,6 +1045,28 @@ func (s *Server) adminRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pg.InsertAuditLog(admin.UserID, "admin.device.revoked", "cli_device", strconv.FormatInt(id, 10), "Revoked by admin", clientIP(r, s.trustedProxies))
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	admin, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid device id")
+		return
+	}
+	if err := pg.DeleteCLIDevice(id, ""); err != nil {
+		writeErr(w, 404, "device not found")
+		return
+	}
+	pg.InsertAuditLog(admin.UserID, "admin.device.removed", "cli_device", strconv.FormatInt(id, 10), "Removed by admin", clientIP(r, s.trustedProxies))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

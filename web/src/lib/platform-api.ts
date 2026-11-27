@@ -2,6 +2,7 @@ import { http } from "@/lib/api";
 
 export interface PlatformUser {
   id: string;
+  username?: string;
   email: string;
   display_name: string;
   role: "admin" | "operator";
@@ -137,7 +138,37 @@ export const platformApi = {
       recent_audit: AuditLog[];
     }>("/admin/overview"),
   adminUsers: (q = "") => http<{ users: PlatformUser[] }>(`/admin/users?q=${encodeURIComponent(q)}`),
-  adminUpdateUser: (id: string, body: { role?: string; status?: string }) =>
+  adminCreateUser: (body: {
+    username: string;
+    password: string;
+    email?: string;
+    display_name?: string;
+    role?: string;
+    initial_credits_usd?: number;
+  }) =>
+    http<{ user: PlatformUser }>("/admin/users", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  adminGetUser: (id: string) =>
+    http<{
+      user: PlatformUser;
+      transactions: CreditTransaction[];
+      usage: PublicUsageEvent[];
+      devices: CLIDevice[];
+      tasks: Array<{ id: string; name?: string; description: string; status: string; created_at: string }>;
+    }>(`/admin/users/${encodeURIComponent(id)}`),
+  adminUpdateUser: (
+    id: string,
+    body: {
+      username?: string;
+      email?: string;
+      display_name?: string;
+      role?: string;
+      status?: string;
+      password?: string;
+    },
+  ) =>
     http<{ user: PlatformUser }>(`/admin/users/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
@@ -146,6 +177,16 @@ export const platformApi = {
     http<{ balance_micros: number }>(`/admin/users/${encodeURIComponent(id)}/credits`, {
       method: "POST",
       body: JSON.stringify({ amount_usd, description }),
+    }),
+  adminCreateUserConnectToken: (id: string) =>
+    http<{ token: string; expires_at: string; profile: string; command: string }>(
+      `/admin/users/${encodeURIComponent(id)}/connect-token`,
+      { method: "POST" },
+    ),
+  adminAddUserDevice: (id: string, body: { device_name?: string; os?: string; arch?: string }) =>
+    http<{ device: CLIDevice; device_token: string }>(`/admin/users/${encodeURIComponent(id)}/devices`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   adminBilling: () =>
     http<{
@@ -180,6 +221,7 @@ export const platformApi = {
   adminCancelTask: (id: string) => http<{ ok: boolean }>(`/admin/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   adminDevices: () => http<{ devices: CLIDevice[] }>("/admin/devices"),
   adminRevokeDevice: (id: number) => http<{ ok: boolean }>(`/admin/devices/${id}/revoke`, { method: "POST" }),
+  adminDeleteDevice: (id: number) => http<{ ok: boolean }>(`/admin/devices/${id}`, { method: "DELETE" }),
   adminAuditLogs: () => http<{ logs: AuditLog[] }>("/admin/audit-logs"),
 };
 

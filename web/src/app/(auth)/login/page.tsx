@@ -26,6 +26,7 @@ export default function LoginPage() {
   const router = useRouter();
   const firebaseEnabled = isFirebaseConfigured();
   const [authTab, setAuthTab] = useState<"signin" | "signup" | "reset">("signin");
+  const [username, setUsername] = useState("SOM-SCAN");
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -105,7 +106,7 @@ export default function LoginPage() {
         window.location.replace("/function/tasks");
         return;
       }
-      const { token } = await api.login("SOM-SCAN", password);
+      const { token } = await api.login(username.trim() || "SOM-SCAN", password);
       auth.setToken(token);
       window.location.replace("/function/tasks");
     } catch (err) {
@@ -217,7 +218,13 @@ export default function LoginPage() {
               <>
                 <div className="space-y-1.5">
                   <Label htmlFor="username">{t("Username")}</Label>
-                  <Input id="username" value="SOM-SCAN" readOnly className="bg-muted text-muted-foreground" />
+                  <Input
+                    id="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="devlp or SOM-SCAN"
+                    autoComplete="username"
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="password">{t("Password")}</Label>

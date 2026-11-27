@@ -31,6 +31,7 @@ var (
 
 type PlatformUser struct {
 	ID                    string    `json:"id"`
+	Username              string    `json:"username"`
 	Email                 string    `json:"email"`
 	DisplayName           string    `json:"display_name"`
 	Role                  string    `json:"role"`
@@ -152,17 +153,17 @@ func (d *DB) UpsertPlatformUser(id, email, displayName string, emailVerified boo
 	}
 	var u PlatformUser
 	err := d.QueryRow(`
-INSERT INTO platform_users (id, email, display_name, role, status, email_verified)
-VALUES ($1, $2, $3, $4, 'active', $5)
+INSERT INTO platform_users (id, username, email, display_name, role, status, email_verified)
+VALUES ($1, '', $2, $3, $4, 'active', $5)
 ON CONFLICT (id) DO UPDATE SET
 	email = EXCLUDED.email,
 	display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE platform_users.display_name END,
 	email_verified = EXCLUDED.email_verified,
 	role = CASE WHEN $6 THEN 'admin' ELSE platform_users.role END,
 	updated_at = now()
-RETURNING id, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at`,
+RETURNING id, username, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at`,
 		id, strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(displayName), role, emailVerified, forceAdmin,
-	).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -172,9 +173,9 @@ RETURNING id, email, display_name, role, status, email_verified, credit_balance_
 func (d *DB) GetPlatformUser(id string) (*PlatformUser, error) {
 	var u PlatformUser
 	err := d.QueryRow(`
-SELECT id, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at
+SELECT id, username, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at
 FROM platform_users WHERE id = $1`, id,
-	).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -187,9 +188,9 @@ func (d *DB) ListPlatformUsers(search string, limit int) ([]PlatformUser, error)
 	}
 	q := "%" + strings.ToLower(strings.TrimSpace(search)) + "%"
 	rows, err := d.Query(`
-SELECT id, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at
+SELECT id, username, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at
 FROM platform_users
-WHERE $1 = '%%' OR lower(email) LIKE $1 OR lower(display_name) LIKE $1 OR lower(id) LIKE $1
+WHERE $1 = '%%' OR lower(username) LIKE $1 OR lower(email) LIKE $1 OR lower(display_name) LIKE $1 OR lower(id) LIKE $1
 ORDER BY created_at DESC LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
@@ -198,12 +199,115 @@ ORDER BY created_at DESC LIMIT $2`, q, limit)
 	var out []PlatformUser
 	for rows.Next() {
 		var u PlatformUser
-		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// CreateLocalPlatformUser creates a username/password user account with optional initial credits.
+func (d *DB) CreateLocalPlatformUser(ctx context.Context, username, email, displayName, passwordHash, role string, initialCreditsMicros int64) (*PlatformUser, error) {
+	uname := strings.TrimSpace(username)
+	if uname == "" {
+		return nil, fmt.Errorf("username is required")
+	}
+	if role != "admin" && role != "operator" {
+		role = "operator"
+	}
+	if strings.TrimSpace(email) == "" {
+		email = strings.ToLower(uname) + "@somscan.local"
+	}
+	if strings.TrimSpace(displayName) == "" {
+		displayName = uname
+	}
+	tok, err := GenerateSecureToken(8)
+	if err != nil {
+		return nil, err
+	}
+	id := "local-" + tok
+	var u PlatformUser
+	err = d.QueryRowContext(ctx, `
+INSERT INTO platform_users (id, username, email, display_name, password_hash, role, status, email_verified)
+VALUES ($1, $2, $3, $4, $5, $6, 'active', true)
+RETURNING id, username, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at`,
+		id, uname, strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(displayName), passwordHash, role,
+	).Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if initialCreditsMicros > 0 {
+		bal, err := d.AddCreditsIdempotent(ctx, u.ID, "admin_grant", initialCreditsMicros, "Initial credit grant on account creation", nil, "init-"+u.ID)
+		if err == nil {
+			u.CreditBalanceMicros = bal
+		}
+	}
+	return &u, nil
+}
+
+// SeedAdminAccount ensures a local admin account with the given username exists.
+func (d *DB) SeedAdminAccount(ctx context.Context, username, passwordHash string) error {
+	uname := strings.TrimSpace(username)
+	if uname == "" || passwordHash == "" {
+		return nil
+	}
+	id := "local-" + strings.ToLower(uname)
+	email := strings.ToLower(uname) + "@somscan.local"
+	_, err := d.ExecContext(ctx, `
+INSERT INTO platform_users (id, username, email, display_name, password_hash, role, status, email_verified)
+VALUES ($1, $2, $3, $4, $5, 'admin', 'active', true)
+ON CONFLICT (lower(username)) WHERE username <> '' DO UPDATE SET
+	role = 'admin',
+	password_hash = CASE WHEN platform_users.password_hash = '' THEN EXCLUDED.password_hash ELSE platform_users.password_hash END,
+	updated_at = now()`,
+		id, uname, email, uname, passwordHash)
+	return err
+}
+
+// GetPlatformUserByUsername looks up a user by username (case-insensitive) or email, returning the user and password_hash.
+func (d *DB) GetPlatformUserByUsername(username string) (*PlatformUser, string, error) {
+	q := strings.ToLower(strings.TrimSpace(username))
+	var u PlatformUser
+	var pwHash string
+	err := d.QueryRow(`
+SELECT id, username, email, display_name, password_hash, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at
+FROM platform_users
+WHERE (username <> '' AND lower(username) = $1) OR lower(email) = $1
+LIMIT 1`, q,
+	).Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &pwHash, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
+	if err != nil {
+		return nil, "", err
+	}
+	return &u, pwHash, nil
+}
+
+// UpdatePlatformUserProfile updates editable profile fields and optionally resets password.
+func (d *DB) UpdatePlatformUserProfile(userID, username, email, displayName, role, status, newPasswordHash string) (*PlatformUser, error) {
+	if role != "" && role != "admin" && role != "operator" {
+		return nil, fmt.Errorf("invalid role %q", role)
+	}
+	if status != "" && status != "active" && status != "suspended" {
+		return nil, fmt.Errorf("invalid status %q", status)
+	}
+	var u PlatformUser
+	err := d.QueryRow(`
+UPDATE platform_users
+SET username = CASE WHEN $2 <> '' THEN $2 ELSE username END,
+    email = CASE WHEN $3 <> '' THEN lower($3) ELSE email END,
+    display_name = CASE WHEN $4 <> '' THEN $4 ELSE display_name END,
+    role = COALESCE(NULLIF($5,''), role),
+    status = COALESCE(NULLIF($6,''), status),
+    password_hash = CASE WHEN $7 <> '' THEN $7 ELSE password_hash END,
+    updated_at = now()
+WHERE id = $1
+RETURNING id, username, email, display_name, role, status, email_verified, credit_balance_micros, reserved_balance_micros, created_at, updated_at`,
+		userID, strings.TrimSpace(username), strings.TrimSpace(email), strings.TrimSpace(displayName), role, status, newPasswordHash,
+	).Scan(&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros, &u.CreatedAt, &u.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }
 
 func (d *DB) UpdatePlatformUserAdmin(userID, role, status string) error {
@@ -740,12 +844,12 @@ func (d *DB) VerifyCLIDeviceToken(rawDeviceToken string) (*CLIDevice, *PlatformU
 	var u PlatformUser
 	err := d.QueryRow(`
 SELECT d.id, d.user_id, d.device_id, d.device_name, d.os, d.arch, d.status, d.last_seen_at, d.created_at,
-       u.id, u.email, u.display_name, u.role, u.status, u.email_verified, u.credit_balance_micros, u.reserved_balance_micros
+       u.id, u.username, u.email, u.display_name, u.role, u.status, u.email_verified, u.credit_balance_micros, u.reserved_balance_micros
 FROM cli_devices d
 JOIN platform_users u ON u.id = d.user_id
 WHERE d.token_hash = $1 AND d.status = 'active' AND u.status = 'active'`, hash,
 	).Scan(&dev.ID, &dev.UserID, &dev.DeviceID, &dev.DeviceName, &dev.OS, &dev.Arch, &dev.Status, &dev.LastSeenAt, &dev.CreatedAt,
-		&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros)
+		&u.ID, &u.Username, &u.Email, &u.DisplayName, &u.Role, &u.Status, &u.EmailVerified, &u.CreditBalanceMicros, &u.ReservedBalanceMicros)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -781,6 +885,51 @@ func (d *DB) RevokeCLIDevice(id int64, ownerOnlyUserID string) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// DeleteCLIDevice permanently removes a CLI device record.
+func (d *DB) DeleteCLIDevice(id int64, ownerOnlyUserID string) error {
+	res, err := d.Exec(`DELETE FROM cli_devices WHERE id = $1 AND ($2 = '' OR user_id = $2)`, id, ownerOnlyUserID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// AdminAddCLIDevice registers a CLI device directly for a specific user and returns its raw device token.
+func (d *DB) AdminAddCLIDevice(ctx context.Context, userID, deviceName, osName, arch string) (string, *CLIDevice, error) {
+	rawDevTok, err := GenerateSecureToken(32)
+	if err != nil {
+		return "", nil, err
+	}
+	devIDTok, err := GenerateSecureToken(8)
+	if err != nil {
+		return "", nil, err
+	}
+	deviceID := "dev-" + devIDTok
+	if strings.TrimSpace(deviceName) == "" {
+		deviceName = "admin-provisioned"
+	}
+	if strings.TrimSpace(osName) == "" {
+		osName = "linux"
+	}
+	if strings.TrimSpace(arch) == "" {
+		arch = "amd64"
+	}
+	var dev CLIDevice
+	err = d.QueryRowContext(ctx, `
+INSERT INTO cli_devices (user_id, device_id, device_name, os, arch, token_hash, status, last_seen_at)
+VALUES ($1, $2, $3, $4, $5, $6, 'active', now())
+RETURNING id, user_id, device_id, device_name, os, arch, status, last_seen_at, created_at`,
+		userID, deviceID, strings.TrimSpace(deviceName), strings.TrimSpace(osName), strings.TrimSpace(arch), HashTokenSHA256(rawDevTok),
+	).Scan(&dev.ID, &dev.UserID, &dev.DeviceID, &dev.DeviceName, &dev.OS, &dev.Arch, &dev.Status, &dev.LastSeenAt, &dev.CreatedAt)
+	if err != nil {
+		return "", nil, err
+	}
+	return rawDevTok, &dev, nil
 }
 
 func (d *DB) InsertAuditLog(actorUserID, action, targetType, targetID, detail, ip string) {

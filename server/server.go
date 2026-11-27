@@ -208,6 +208,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		o(s)
 	}
 	s.initBillingHooks()
+	s.seedDefaultDevAdmin()
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()

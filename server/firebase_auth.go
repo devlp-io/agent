@@ -186,20 +186,32 @@ func (s *Server) resolvePrincipal(r *http.Request) (*PlatformPrincipal, bool) {
 		return nil, false
 	}
 
-	// 1. Local HS256 admin JWT (existing SOM-SCAN / ARTEX auth)
+	// 1. Local HS256 JWT (legacy SOM-SCAN/ARTEX admin OR local platform_users account)
 	if s.sessionOK(tok) {
 		sub := jwtSubject(tok, s.jwtKey)
-		if sub == "" {
-			sub = "local-admin"
+		if sub == "" || sub == "SOM-SCAN" || sub == "ARTEX" || sub == "local-admin" {
+			return &PlatformPrincipal{
+				UserID:        "local-admin",
+				Email:         "admin@somscan.local",
+				Role:          "admin",
+				Status:        "active",
+				EmailVerified: true,
+				AuthMode:      "local",
+			}, true
 		}
-		return &PlatformPrincipal{
-			UserID:        "local-admin",
-			Email:         "admin@somscan.local",
-			Role:          "admin",
-			Status:        "active",
-			EmailVerified: true,
-			AuthMode:      "local",
-		}, true
+		if pg := s.m.PG(); pg != nil {
+			if u, err := pg.GetPlatformUser(sub); err == nil {
+				return &PlatformPrincipal{
+					UserID:        u.ID,
+					Email:         u.Email,
+					Role:          u.Role,
+					Status:        u.Status,
+					EmailVerified: u.EmailVerified,
+					AuthMode:      "local",
+				}, true
+			}
+		}
+		return nil, false
 	}
 
 	// 2. Firebase RS256 ID token

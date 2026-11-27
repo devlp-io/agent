@@ -300,8 +300,8 @@ def main():
         if args and args[0].lower() == "gui":
             raise SystemExit(run_gui(args[1:]))
 
-        # Remote cloud CLI commands: connect, login, logout, status, devices, tasks
-        if args and args[0].lower() in ("connect", "login", "logout", "status", "devices", "tasks"):
+        # Remote cloud CLI commands: connect, login, logout, status, devices, tasks, profiles, switch, whoami
+        if args and args[0].lower() in ("connect", "login", "logout", "status", "devices", "tasks", "profiles", "switch", "whoami"):
             from core.remote_cli import run_remote_command
             raise SystemExit(run_remote_command(args))
 
@@ -321,12 +321,14 @@ Usage:
   somscan --scan <target> -n      Direct non-interactive scan on target
   somscan --resume [-n]           Resume previous assessment (interactive or -n)
   somscan gui [start|stop|status] Web console (background, prints URL)
-  somscan connect --token <tok>   Connect CLI to SOM-SCAN Cloud using web token
-  somscan login [--email <email>] Authenticate CLI with Firebase email/password
-  somscan status                  Show connected account, credit balance, devices
+  somscan connect --token <tok> [--profile <p>] Connect CLI using admin/web token
+  somscan login [--username <u>]  Authenticate CLI with username or Firebase email
+  somscan profiles / switch <p>   List or switch connected user profiles on this PC
+  somscan whoami                  Show active CLI user profile
+  somscan status [--profile <p>]  Show connected account, credit balance, devices
   somscan devices [--revoke <id>] List or revoke connected CLI devices
   somscan tasks                   List remote assessment tasks
-  somscan logout                  Remove local CLI credentials
+  somscan logout [--profile <p>]  Remove local CLI credentials
   somscan -v, --version       Display current version
   somscan -h, --help          Show this help message
 
