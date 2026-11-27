@@ -71,7 +71,7 @@ func (s *Server) platformAuthSync(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if p.AuthMode == "local" {
+	if p.AuthMode == "local" && p.UserID == "local-admin" {
 		u, err := pg.UpsertPlatformUser("local-admin", "admin@somscan.local", "SOM-SCAN Admin", true, true)
 		if err != nil {
 			writeErr(w, 500, err.Error())
@@ -97,7 +97,7 @@ func (s *Server) platformMe(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if p.AuthMode == "local" {
+	if p.AuthMode == "local" && p.UserID == "local-admin" {
 		u, err := pg.UpsertPlatformUser("local-admin", "admin@somscan.local", "SOM-SCAN Admin", true, true)
 		if err != nil {
 			writeErr(w, 500, err.Error())
@@ -125,7 +125,7 @@ func (s *Server) platformBilling(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := pg.GetPlatformUser(p.UserID)
 	if err != nil {
-		if p.AuthMode == "local" {
+		if p.AuthMode == "local" && p.UserID == "local-admin" {
 			u, err = pg.UpsertPlatformUser("local-admin", "admin@somscan.local", "SOM-SCAN Admin", true, true)
 		}
 		if err != nil {
