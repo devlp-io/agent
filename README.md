@@ -10,18 +10,28 @@ SOM-SCAN is an autonomous security assessment and vulnerability validation platf
 
 ### Option 1: Remote CLI Only (Connect to an Existing SOM-SCAN Server)
 
-Installs the `somscan` CLI (`connect`, `login`, `profiles`, `switch`, `status`, `devices`, `tasks`) on Linux, macOS, or WSL2 in seconds using Python 3.10+ (no Go, Node.js, or Docker required):
+Installs the `somscan` CLI (`connect`, `login`, `profiles`, `switch`, `status`, `devices`, `tasks`) in seconds using Python 3.10+ (no Go, Node.js, or Docker required):
 
+**Linux / macOS / WSL2:**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/devlp-io/agent/beta/scripts/install-cli.sh | bash
 ```
 
-Then connect with an admin-generated token or your username/password:
+**Windows (PowerShell):**
+```powershell
+git clone -b beta https://github.com/devlp-io/agent.git somscan; cd somscan; python somscan.py --help
+```
+
+Connect and manage multiple users on the same computer:
 
 ```bash
-somscan connect --api https://<your-somscan-server> --token <CONNECT_TOKEN>
-# or
-somscan login --api https://<your-somscan-server> --username devlp
+somscan connect --api http://127.0.0.1:8787 --token <CONNECT_TOKEN>
+somscan login --api http://127.0.0.1:8787 --username devlp
+somscan profiles          # list all connected user profiles
+somscan switch <profile>  # switch active user
+somscan whoami            # show active user & server
+somscan status            # show credit balance & devices
+somscan devices           # list or --revoke <id>
 ```
 
 ### Option 2: Full Platform (Local Source Build — Linux / macOS / WSL2)
