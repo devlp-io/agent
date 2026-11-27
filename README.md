@@ -1,8 +1,8 @@
 # SOM-SCAN — Autonomous Security Assessment Platform
 
-SOM-SCAN is an autonomous security assessment and vulnerability validation platform built on the ARTEX Go + Next.js architecture, preserving SOM-SCAN's identity, authorized-assessment persona (`persona.md`), and CLI/TUI tooling.
+SOM-SCAN is an autonomous security assessment and vulnerability validation platform built on the Go + Next.js architecture, authorized-assessment persona (`persona.md`), and CLI/TUI tooling.
 
-> **Branch note:** The ARTEX-based SOM-SCAN platform lives on the `beta` branch. The original Python-only CLI/TUI implementation remains preserved on `main`.
+> **Branch note:** SOM-SCAN platform lives on the `beta` branch. The original Python-only CLI/TUI implementation remains preserved on `main`.
 
 ---
 
