@@ -248,6 +248,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			"description":            strParam("task description (short title)"),
 			"goal":                   strParam("task goal (what to achieve)"),
 			"parent_ref":             strParam("optional: parent task id (for parent-child linking)"),
+			"company":                strParam("optional: company name or id to associate this task with (auto-matched from scope if omitted)"),
+			"company_ids":            map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "optional: company ids to associate this task with"},
 			"source_task_ids":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": fmt.Sprintf("optional: ids of source tasks to inherit read-only (at most %d). The subtask may read the assets/conclusions those tasks already explored as its starting point; unlike parent_ref's plain parent-child pointer, this is content inheritance.", db.MaxTaskSourceCount)},
 			"llm_profile_id":         map[string]any{"type": "integer", "description": "optional: the LLM profile id this subtask's planner/worker uses (see list_llm_profiles); empty inherits the parent task, then falls back to the global active profile"},
 			"timeout_seconds":        map[string]any{"type": "integer", "description": "optional: task-level timeout (seconds). When it fires, a graceful wrap-up runs and the task enters the timeout terminal state; empty or 0 = no time limit"},
@@ -259,6 +261,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				Description          string          `json:"description"`
 				Goal                 string          `json:"goal"`
 				ParentRef            string          `json:"parent_ref"`
+				Company              string          `json:"company"`
+				CompanyIDs           []int64         `json:"company_ids"`
 				SourceTaskIDs        []string        `json:"source_task_ids"`
 				LLMProfileID         json.RawMessage `json:"llm_profile_id"`
 				TimeoutSeconds       int             `json:"timeout_seconds"`
@@ -327,7 +331,9 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					}
 				}
 			}
+			companyIDs := s.resolveSpawnCompanyIDs(a.CompanyIDs, a.Company, a.ParentRef, a.Description+" "+a.Goal)
 			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
+				CompanyIDs:           companyIDs,
 				SourceTaskIDs:        sourceIDs,
 				LLMProfileIDs:        llmIDs,
 				TimeoutSeconds:       a.TimeoutSeconds,
@@ -350,6 +356,79 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			s.launchTask(t, a.Description+" "+a.Goal, a.SeedFirstIntent)
 			return actool.Text(fmt.Sprintf("task created: %s", t.ID)), nil
 		})
+}
+
+func (s *Server) resolveSpawnCompanyIDs(explicit []int64, companyName, parentRef, text string) []int64 {
+	seen := map[int64]bool{}
+	var out []int64
+	add := func(id int64) {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range explicit {
+		add(id)
+	}
+	if len(out) > 0 {
+		return out
+	}
+	if parentRef != "" {
+		if pt, ok := s.m.Task(parentRef); ok {
+			for _, id := range pt.CompanyIDs {
+				add(id)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	cs := s.companyStore()
+	if cs == nil {
+		return nil
+	}
+	companies, err := cs.ListCompanies()
+	if err != nil {
+		return nil
+	}
+	q := strings.ToLower(strings.TrimSpace(companyName))
+	if q != "" {
+		if id, err := strconv.ParseInt(q, 10, 64); err == nil && id > 0 {
+			add(id)
+			return out
+		}
+		for _, c := range companies {
+			if strings.EqualFold(c.Name, q) {
+				add(c.ID)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	haystack := strings.ToLower(text)
+	for _, c := range companies {
+		matched := false
+		for _, r := range c.Scope {
+			for _, tok := range []string{r.Domain, r.Value, r.Raw} {
+				tok = strings.ToLower(strings.TrimSpace(tok))
+				if len(tok) >= 3 && strings.Contains(haystack, tok) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched && len(c.Name) >= 3 && strings.Contains(haystack, strings.ToLower(c.Name)) {
+			matched = true
+		}
+		if matched {
+			add(c.ID)
+		}
+	}
+	return out
 }
 
 func (s *Server) toolPauseTask() actool.CoreTool {
