@@ -52,6 +52,7 @@ docker run -d --name somscan-pg -p 127.0.0.1:5432:5432 -e POSTGRES_USER=somscan 
 - **Database:** `ARTEX_PG_DSN` (or `ARTEX_PG_HOST`, `ARTEX_PG_PORT`, `ARTEX_PG_USER`, `ARTEX_PG_PASSWORD`, `ARTEX_PG_DBNAME`, `ARTEX_PG_SSLMODE`).
 - **Persona:** `persona.md` is loaded automatically at runtime via `agent/persona.go` (override path with `SOMSCAN_PERSONA=/path/to/persona.md`, or disable with `SOMSCAN_PERSONA=off`).
 - **Skills:** Built-in skills live in `skills/` (override with `ARTEX_SKILL_DIR`).
+- **Baseline Toolkit Auto-Setup:** On startup, SOM-SCAN checks for core security-assessment binaries (`curl`, `python3`, `jq`, `whois`, `dig`, `nmap`, `sqlmap`, `nikto`, `whatweb`, `ffuf`, `gobuster`, `subfinder`, `httpx`, `dnsx`, `nuclei`), skips any already installed, and auto-installs missing ones when `apt-get` (root/passwordless `sudo`), `brew`, or `go` is available (set `SOMSCAN_AUTO_INSTALL_TOOLS=0` to disable, or run `./scripts/bootstrap-toolkit.sh`).
 - **Keys & Data:** Signing/encryption keys (`jwt.key`, `secret.key`) are stored in `ARTEX_JWT_KEY_DIR` (separate from `--data` workspace files).
 
 ---

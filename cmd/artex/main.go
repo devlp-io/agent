@@ -120,6 +120,10 @@ func run() int {
 	// page can show a live log stream. Do this first, to catch startup logs too.
 	server.StartLogCapture()
 
+	// Check baseline security-assessment CLI tools asynchronously, skipping any
+	// already-installed binaries and installing missing ones when permitted.
+	server.EnsureToolkitAsync()
+
 	// Resolve every effective setting before starting the stores, then emit a
 	// single structured snapshot line. The old code logged the same facts in
 	// five scattered lines, which made a run hard to reproduce from logs.
