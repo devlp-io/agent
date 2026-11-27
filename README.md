@@ -6,9 +6,33 @@ SOM-SCAN is an autonomous security assessment and vulnerability validation platf
 
 ---
 
-## Quick Start — One-Line Clone & Start
+## Quick Start — One-Line Install & Start
 
-### Option 1: Docker Compose (Recommended — Any OS with Docker)
+### Option 1: Remote CLI Only (Connect to an Existing SOM-SCAN Server)
+
+Installs the `somscan` CLI (`connect`, `login`, `profiles`, `switch`, `status`, `devices`, `tasks`) on Linux, macOS, or WSL2 in seconds using Python 3.10+ (no Go, Node.js, or Docker required):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/devlp-io/agent/beta/scripts/install-cli.sh | bash
+```
+
+Then connect with an admin-generated token or your username/password:
+
+```bash
+somscan connect --api https://<your-somscan-server> --token <CONNECT_TOKEN>
+# or
+somscan login --api https://<your-somscan-server> --username devlp
+```
+
+### Option 2: Full Platform (Local Source Build — Linux / macOS / WSL2)
+
+**Prerequisites:** Go 1.26+, Node.js 20+, Docker (or PostgreSQL 16+ via `ARTEX_PG_DSN`).
+
+```bash
+git clone -b beta https://github.com/devlp-io/agent.git somscan && cd somscan && bash scripts/quickstart.sh
+```
+
+### Option 3: Docker Compose (Any OS with Docker)
 
 Includes PostgreSQL, the embedded Go + Next.js server, and the full security toolkit (`nmap`, `nuclei`, `sqlmap`, `playwright`, etc.):
 
@@ -16,33 +40,14 @@ Includes PostgreSQL, the embedded Go + Next.js server, and the full security too
 git clone -b beta https://github.com/devlp-io/agent.git somscan && cd somscan && printf "POSTGRES_USER=somscan\nPOSTGRES_PASSWORD=somscan_change_me\nPOSTGRES_DB=somscan\n" > .env && docker compose up -d --build && docker compose logs -f artex
 ```
 
-### Option 2: Local Source Build (Linux / macOS / WSL2)
-
-**Prerequisites:** Go 1.26+, Node.js 20+, PostgreSQL 16+ (or Docker for PostgreSQL).
-
-```bash
-git clone -b beta https://github.com/devlp-io/agent.git somscan && cd somscan && (cd web && npm ci --ignore-scripts && npm run build:static) && mkdir -p server/webui/dist && cp -r web/out/* server/webui/dist/ && go build -tags embedui -o dist/somscan-server ./cmd/artex && export ARTEX_PG_DSN="postgres://somscan:somscan_dev@127.0.0.1:5432/somscan?sslmode=disable" && ./dist/somscan-server --addr 127.0.0.1:8787 --proxy 127.0.0.1:8788 --exec-uid -1
-```
-
-If you need a quick local PostgreSQL instance via Docker before running `./dist/somscan-server`:
-
-```bash
-docker run -d --name somscan-pg -p 127.0.0.1:5432:5432 -e POSTGRES_USER=somscan -e POSTGRES_PASSWORD=somscan_dev -e POSTGRES_DB=somscan postgres:16-alpine
-```
-
 ---
 
 ## First-Time Setup & Login
 
-1. **Check the server log** for the one-time setup token:
-   ```text
-   [auth] no admin password is set. Setup token for the /setup page: <token>
-   ```
-2. **Open** http://127.0.0.1:8787/setup in your browser.
-3. Paste the **setup token** and set an admin password (minimum 12 characters).
-4. **Sign in** at http://127.0.0.1:8787/login with username `SOM-SCAN` and your password.
-5. **Configure an LLM provider** under **System → LLM** (`/system/llm`) — supports Anthropic, OpenAI, DeepSeek, Gemini, OpenRouter, and Ollama-compatible endpoints.
-6. **Start an assessment** from **Chat** (`/chat`) or **Tasks → New task** (`/function/tasks`).
+1. **Open** http://127.0.0.1:8787/login in your browser.
+2. **Sign in** with the seeded admin account: username **`devlp`**, password **`11lp`** (you can change the password or create additional users under **Admin Console → Users**).
+3. **Configure an LLM provider** under **System → LLM** (`/system/llm`) — supports Anthropic, OpenAI, DeepSeek, Gemini, OpenRouter, and Ollama-compatible endpoints.
+4. **Start an assessment** from **Chat** (`/chat`) or **Tasks → New task** (`/function/tasks`).
 
 ---
 

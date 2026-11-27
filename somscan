@@ -55,6 +55,13 @@ if [ -n "$VENV" ]; then
     PY="$VENV/bin/python"
 fi
 
+# Remote CLI and info commands only require Python stdlib; run immediately without forcing TUI setup.
+case "${1:-}" in
+    connect|login|logout|profiles|whoami|switch|status|devices|tasks|-h|--help|-v|--version)
+        exec "${PY:-$SYS_PY}" "$DIR/somscan.py" "$@"
+        ;;
+esac
+
 need_setup() {
     local py="$1"
     local want_web="${2:-0}"

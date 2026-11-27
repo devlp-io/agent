@@ -8,13 +8,15 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${PREFIX:-$HOME/.local}"
 BIN="$PREFIX/bin"
 SKIP_TOOLKITS="${SOMSCAN_SKIP_TOOLKITS:-0}"
+CLI_ONLY="${SOMSCAN_CLI_ONLY:-0}"
 
 for a in "$@"; do
     case "$a" in
+        --cli-only) CLI_ONLY=1; SKIP_TOOLKITS=1 ;;
         --no-toolkits) SKIP_TOOLKITS=1 ;;
         --prefix=*) PREFIX="${a#*=}"; BIN="$PREFIX/bin" ;;
         -h|--help)
-            echo "usage: ./install.sh [--no-toolkits] [--prefix=/path]"
+            echo "usage: ./install.sh [--cli-only] [--no-toolkits] [--prefix=/path]"
             exit 0 ;;
     esac
 done
@@ -26,16 +28,23 @@ echo "========================================================"
 
 PY_SYS="$(command -v python3 || command -v python)"
 [ -n "$PY_SYS" ] || { echo "[!] Python 3.10+ not found." >&2; exit 1; }
-SETUP_ARGS=(--auto)
-[ "$SKIP_TOOLKITS" = "1" ] && SETUP_ARGS+=(--no-toolkits)
-"$PY_SYS" "$DIR/setup_tui.py" "${SETUP_ARGS[@]}" || {
-    echo "[!] setup failed — fix the error above and re-run ./install.sh" >&2
+"$PY_SYS" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" || {
+    echo "[!] Python 3.10+ is required." >&2
     exit 1
 }
-VENV_PY="$DIR/.venv/bin/python"
-if [ ! -x "$VENV_PY" ] || ! "$VENV_PY" -c "import rich, textual, openai, httpx, dotenv, requests" >/dev/null 2>&1; then
-    echo "[!] core environment is incomplete — run ./somscan setup" >&2
-    exit 1
+
+if [ "$CLI_ONLY" != "1" ]; then
+    SETUP_ARGS=(--auto)
+    [ "$SKIP_TOOLKITS" = "1" ] && SETUP_ARGS+=(--no-toolkits)
+    "$PY_SYS" "$DIR/setup_tui.py" "${SETUP_ARGS[@]}" || {
+        echo "[!] setup failed — fix the error above and re-run ./install.sh" >&2
+        exit 1
+    }
+    VENV_PY="$DIR/.venv/bin/python"
+    if [ ! -x "$VENV_PY" ] || ! "$VENV_PY" -c "import rich, textual, openai, httpx, dotenv, requests" >/dev/null 2>&1; then
+        echo "[!] core environment is incomplete — run ./somscan setup" >&2
+        exit 1
+    fi
 fi
 
 mkdir -p "$BIN"
