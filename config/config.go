@@ -156,6 +156,19 @@ func SkillDir() (string, error) {
 			d = v
 		} else {
 			d = filepath.Join(BaseDir(), "skills")
+			if _, err := os.Stat(d); os.IsNotExist(err) {
+				var alt []string
+				if cwd, err := os.Getwd(); err == nil {
+					alt = append(alt, filepath.Join(cwd, "skills"))
+				}
+				alt = append(alt, filepath.Join(filepath.Dir(BaseDir()), "skills"))
+				for _, c := range alt {
+					if info, err := os.Stat(c); err == nil && info.IsDir() {
+						d = c
+						break
+					}
+				}
+			}
 		}
 	}
 	_ = os.MkdirAll(d, 0o755)
