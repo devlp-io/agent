@@ -2724,5 +2724,7 @@
   "SOM-SCAN — Autonomous Security Assessment Console": "SOM-SCAN — Otonom Sızma Testi Konsolu",
   "Console for the LLM-driven autonomous security assessment system": "LLM güdümlü otonom sızma testi sistemi için konsol",
   "SOM-SCAN Terms of Use and Disclaimer": "SOM-SCAN Kullanım Koşulları ve Sorumluluk Reddi",
-  "Welcome back — enter your password to continue using SOM-SCAN": "Tekrar hoş geldiniz — SOM-SCAN'i kullanmaya devam etmek için parolanızı girin"
+  "Welcome back — enter your password to continue using SOM-SCAN": "Tekrar hoş geldiniz — SOM-SCAN'i kullanmaya devam etmek için parolanızı girin",
+  "Connected Devices": "Bağlı Cihazlar",
+  "Billing & Credits": "Faturalandırma ve Krediler"
 }

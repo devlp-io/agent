@@ -331,6 +331,10 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					}
 				}
 			}
+			ownerID, creditCode, creditMsg := s.enforceAndReserveTaskCredits(ctx)
+			if creditCode != 0 {
+				return actool.Errorf(creditMsg), nil
+			}
 			companyIDs := s.resolveSpawnCompanyIDs(a.CompanyIDs, a.Company, a.ParentRef, a.Description+" "+a.Goal)
 			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
 				CompanyIDs:           companyIDs,
@@ -344,11 +348,14 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			if a.ParentRef != "" {
-				t.ParentRef = a.ParentRef
-				if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
+			if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
+				s.finalizeTaskCreditReserve(ctx, ownerID, id)
+				if a.ParentRef != "" {
+					t.ParentRef = a.ParentRef
 					_ = s.m.PG().SetParentRef(id, a.ParentRef)
 				}
+			} else if a.ParentRef != "" {
+				t.ParentRef = a.ParentRef
 			}
 			// Shared post-create flow: HTTP task creation (server.go createTask) reuses this same launchTask:
 			// seed + a visibly-in-background goal decomposition (round 0 / LLM steps / per-goal) + engine.Run.

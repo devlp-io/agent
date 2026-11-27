@@ -14,10 +14,22 @@ import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
+import {
+  firebaseSendPasswordReset,
+  firebaseSignIn,
+  firebaseSignUp,
+  isFirebaseConfigured,
+} from "@/lib/firebase-auth";
+import { platformApi } from "@/lib/platform-api";
 
 export default function LoginPage() {
   const router = useRouter();
+  const firebaseEnabled = isFirebaseConfigured();
+  const [authTab, setAuthTab] = useState<"signin" | "signup" | "reset">("signin");
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -51,6 +63,10 @@ export default function LoginPage() {
       window.location.replace("/function/tasks");
       return;
     }
+    if (firebaseEnabled) {
+      setChecking(false);
+      return;
+    }
     api
       .authStatus()
       .then(({ initialized }) => {
@@ -58,22 +74,42 @@ export default function LoginPage() {
       })
       .catch(() => setError(t("Unable to connect to the backend service")))
       .finally(() => setChecking(false));
-  }, [router]);
+  }, [router, firebaseEnabled]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!agreed) {
+    if (!agreed && authTab !== "reset") {
       setError(t("Please read and agree to the Terms of Use first"));
       return;
     }
     setLoading(true);
     setError("");
+    setNotice("");
     try {
+      if (firebaseEnabled) {
+        if (authTab === "reset") {
+          await firebaseSendPasswordReset(email.trim());
+          setNotice("Password reset email sent. Check your inbox.");
+          setAuthTab("signin");
+          return;
+        }
+        const res =
+          authTab === "signup"
+            ? await firebaseSignUp(email.trim(), password, displayName.trim())
+            : await firebaseSignIn(email.trim(), password);
+        auth.setToken(res.idToken);
+        await platformApi.syncAuth().catch(() => {});
+        if (authTab === "signup") {
+          setNotice("Account created and verification email sent.");
+        }
+        window.location.replace("/function/tasks");
+        return;
+      }
       const { token } = await api.login("SOM-SCAN", password);
       auth.setToken(token);
       window.location.replace("/function/tasks");
-    } catch {
-      setError(t("Incorrect username or password"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Incorrect username or password"));
     } finally {
       setLoading(false);
     }
@@ -114,44 +150,124 @@ export default function LoginPage() {
             </p>
           </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="username">{t("Username")}</Label>
-              <Input id="username" value="SOM-SCAN" readOnly className="bg-muted text-muted-foreground" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="password">{t("Password")}</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t("Enter your password")}
-                autoFocus
-                autoComplete="current-password"
-              />
-            </div>
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="agree-terms"
-                checked={agreed}
-                onCheckedChange={(v) => setAgreed(v === true)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="agree-terms" className="text-sm font-normal leading-relaxed text-muted-foreground">
-                {agreeBefore}
-                <button
-                  type="button"
-                  onClick={() => setTermsOpen(true)}
-                  className="mx-0.5 font-medium text-primary underline-offset-4 hover:underline"
-                >
-                  {t("Terms of Use")}
-                </button>
-                {agreeAfter}
-              </Label>
-            </div>
+            {firebaseEnabled ? (
+              <>
+                <div className="flex gap-2 rounded-lg bg-muted p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => { setAuthTab("signin"); setError(""); setNotice(""); }}
+                    className={`flex-1 rounded-md py-1.5 font-medium ${authTab === "signin" ? "bg-background shadow-xs" : "text-muted-foreground"}`}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAuthTab("signup"); setError(""); setNotice(""); }}
+                    className={`flex-1 rounded-md py-1.5 font-medium ${authTab === "signup" ? "bg-background shadow-xs" : "text-muted-foreground"}`}
+                  >
+                    Create account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAuthTab("reset"); setError(""); setNotice(""); }}
+                    className={`flex-1 rounded-md py-1.5 font-medium ${authTab === "reset" ? "bg-background shadow-xs" : "text-muted-foreground"}`}
+                  >
+                    Reset
+                  </button>
+                </div>
+                {authTab === "signup" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="display-name">Display name</Label>
+                    <Input
+                      id="display-name"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Operator name"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="operator@company.com"
+                    autoComplete="email"
+                    required
+                  />
+                </div>
+                {authTab !== "reset" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="password">{t("Password")}</Label>
+                    <Input
+                      id="password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={t("Enter your password")}
+                      autoComplete={authTab === "signup" ? "new-password" : "current-password"}
+                      required
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <Label htmlFor="username">{t("Username")}</Label>
+                  <Input id="username" value="SOM-SCAN" readOnly className="bg-muted text-muted-foreground" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="password">{t("Password")}</Label>
+                  <Input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={t("Enter your password")}
+                    autoFocus
+                    autoComplete="current-password"
+                  />
+                </div>
+              </>
+            )}
+            {authTab !== "reset" && (
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="agree-terms"
+                  checked={agreed}
+                  onCheckedChange={(v) => setAgreed(v === true)}
+                  className="mt-0.5"
+                />
+                <Label htmlFor="agree-terms" className="text-sm font-normal leading-relaxed text-muted-foreground">
+                  {agreeBefore}
+                  <button
+                    type="button"
+                    onClick={() => setTermsOpen(true)}
+                    className="mx-0.5 font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {t("Terms of Use")}
+                  </button>
+                  {agreeAfter}
+                </Label>
+              </div>
+            )}
+            {notice && <p className="text-sm text-emerald-500">{notice}</p>}
             {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" className="w-full" disabled={loading || !password || !agreed}>
-              {loading ? t("Signing in...") : t("Sign in")}
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={loading || (firebaseEnabled ? !email || (authTab !== "reset" && (!password || !agreed)) : !password || !agreed)}
+            >
+              {loading
+                ? t("Signing in...")
+                : firebaseEnabled && authTab === "signup"
+                  ? "Create account"
+                  : firebaseEnabled && authTab === "reset"
+                    ? "Send reset email"
+                    : t("Sign in")}
             </Button>
           </form>
         </div>

@@ -52,6 +52,10 @@ WHERE task_id=$1 AND worker IN ('planner', 'worker', 'judge', 'compactor')`, tas
 	return tokens, turns, err
 }
 
+// OnLLMUsageRecorded, if set, is invoked after each llm_usage row is written
+// so the billing engine can charge user credits at 2x provider cost.
+var OnLLMUsageRecorded func(d *DB, u *LLMUsage, usageID int64)
+
 // InsertLLMUsage appends one metering row. Best-effort: callers log and continue on
 // error (a lost metering row must never break the LLM call).
 func (d *DB) InsertLLMUsage(u *LLMUsage) error {
@@ -59,11 +63,16 @@ func (d *DB) InsertLLMUsage(u *LLMUsage) error {
 	if u.ExplorationID > 0 {
 		expID = u.ExplorationID
 	}
-	_, err := d.Exec(`
+	var rowID int64
+	err := d.QueryRow(`
 INSERT INTO llm_usage(task_id, exploration_id, worker, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
-VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11)`,
+VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11)
+RETURNING id`,
 		u.TaskID, expID, u.Worker, u.Model, u.ProfileName,
-		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status)
+		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status).Scan(&rowID)
+	if err == nil && OnLLMUsageRecorded != nil {
+		OnLLMUsageRecorded(d, u, rowID)
+	}
 	return err
 }
 

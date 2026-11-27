@@ -300,6 +300,11 @@ def main():
         if args and args[0].lower() == "gui":
             raise SystemExit(run_gui(args[1:]))
 
+        # Remote cloud CLI commands: connect, login, logout, status, devices, tasks
+        if args and args[0].lower() in ("connect", "login", "logout", "status", "devices", "tasks"):
+            from core.remote_cli import run_remote_command
+            raise SystemExit(run_remote_command(args))
+
         # Version flag
         if "-v" in args or "--version" in args:
             print(get_full_version())
@@ -316,6 +321,12 @@ Usage:
   somscan --scan <target> -n      Direct non-interactive scan on target
   somscan --resume [-n]           Resume previous assessment (interactive or -n)
   somscan gui [start|stop|status] Web console (background, prints URL)
+  somscan connect --token <tok>   Connect CLI to SOM-SCAN Cloud using web token
+  somscan login [--email <email>] Authenticate CLI with Firebase email/password
+  somscan status                  Show connected account, credit balance, devices
+  somscan devices [--revoke <id>] List or revoke connected CLI devices
+  somscan tasks                   List remote assessment tasks
+  somscan logout                  Remove local CLI credentials
   somscan -v, --version       Display current version
   somscan -h, --help          Show this help message
 

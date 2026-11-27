@@ -6,8 +6,10 @@ import {
   Brain,
   Bug,
   ClipboardList,
+  CreditCard,
   FolderOpen,
   FolderSync,
+  Laptop,
   LayoutDashboard,
   type LucideIcon,
   MessageSquare,
@@ -17,9 +19,11 @@ import {
   ScrollText,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Target,
   Terminal,
+  Users,
   Wrench,
 } from "lucide-react";
 
@@ -78,6 +82,8 @@ export const sidebarItems: NavGroup[] = [
       { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
       { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
+      { id: "devices", title: t("Connected Devices"), url: "/function/devices", icon: Laptop },
+      { id: "billing", title: t("Billing & Credits"), url: "/function/billing", icon: CreditCard },
     ],
   },
   {
@@ -98,3 +104,16 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
 ];
+
+export const adminSidebarGroup: NavGroup = {
+  id: 3,
+  label: "Admin Console",
+  items: [
+    { id: "admin-overview", title: "Overview", url: "/admin", icon: ShieldCheck },
+    { id: "admin-users", title: "Users", url: "/admin/users", icon: Users },
+    { id: "admin-billing", title: "Billing & Pricing", url: "/admin/billing", icon: CreditCard },
+    { id: "admin-tasks", title: "Platform Tasks", url: "/admin/tasks", icon: Target },
+    { id: "admin-devices", title: "CLI Devices", url: "/admin/devices", icon: Laptop },
+    { id: "admin-audit", title: "Audit Logs", url: "/admin/audit", icon: ScrollText },
+  ],
+};

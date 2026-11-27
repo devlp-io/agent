@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -336,17 +337,25 @@ func hostWithPort(host, scheme string) string {
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || p == "/api/platform/payments/webhook" || p == "/api/cli/connect" {
 			h.ServeHTTP(w, r)
 			return
 		}
-		tok := extractToken(r)
-		if tok == "" {
-			writeErr(w, 401, "Unauthorized")
+		principal, ok := s.resolvePrincipal(r)
+		if !ok || principal == nil {
+			if extractToken(r) == "" && strings.TrimSpace(r.Header.Get("X-SOMSCAN-Device-Token")) == "" {
+				writeErr(w, 401, "Unauthorized")
+			} else {
+				writeErr(w, 401, "token is invalid or expired")
+			}
 			return
 		}
-		if !s.sessionOK(tok) {
-			writeErr(w, 401, "token is invalid or expired")
+		if principal.Status != "active" {
+			writeErr(w, 403, "Account suspended")
+			return
+		}
+		if isAdminOnlyRoute(r.Method, p) && !principal.IsAdmin() {
+			writeErr(w, 403, "Admin privileges required")
 			return
 		}
 		switch r.Method {
@@ -356,6 +365,7 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 				return
 			}
 		}
+		r = r.WithContext(context.WithValue(r.Context(), ctxUserKey, principal))
 		h.ServeHTTP(w, r)
 	})
 }

@@ -1,0 +1,39 @@
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/somscan-backend:${SHORT_SHA}"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/somscan-backend:latest"
+      - "."
+
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "--all-tags"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/somscan-backend"
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "${_SERVICE}"
+      - "--image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/somscan-backend:${SHORT_SHA}"
+      - "--region=${_REGION}"
+      - "--platform=managed"
+      - "--allow-unauthenticated"
+      - "--port=8080"
+      - "--set-env-vars=ARTEX_TRUSTED_PROXIES=0.0.0.0/0,SOMSCAN_ENFORCE_BILLING=1"
+      - "--set-secrets=ARTEX_PG_DSN=somscan-pg-dsn:latest,ARTEX_SECRET_KEY=somscan-secret-key:latest,STRIPE_SECRET_KEY=somscan-stripe-secret:latest,STRIPE_WEBHOOK_SECRET=somscan-stripe-webhook:latest"
+
+substitutions:
+  _REGION: "us-central1"
+  _REPO: "somscan"
+  _SERVICE: "somscan-api"
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/somscan-backend:${SHORT_SHA}"
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/somscan-backend:latest"
+
