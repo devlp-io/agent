@@ -10,33 +10,29 @@
 //
 // To translate the UI into another language, add locales/<code>.json and register it below.
 
-import tr from "./locales/tr.json";
-import zhCN from "./locales/zh-CN.json";
+import so from "./locales/so.json";
 
-export type Locale = "tr" | "en" | "zh-CN";
+export type Locale = "en" | "so";
 
 // Used when nothing is saved and the browser language is not one of LOCALES,
 // and for the static prerender, which has no browser.
 export const DEFAULT_LOCALE: Locale = "en";
 
 export const LOCALES: { code: Locale; label: string }[] = [
-  { code: "tr", label: "Türkçe" },
   { code: "en", label: "English" },
-  { code: "zh-CN", label: "简体中文" },
+  { code: "so", label: "Soomaali" },
 ];
 
 const STORAGE_KEY = "artex.locale";
 
 const DICTIONARIES: Record<Locale, Record<string, string>> = {
-  tr: tr as Record<string, string>,
   en: {},
-  "zh-CN": zhCN as Record<string, string>,
+  so: so as Record<string, string>,
 };
 
 const INTL_LOCALES: Record<Locale, string> = {
-  tr: "tr-TR",
   en: "en-US",
-  "zh-CN": "zh-CN",
+  so: "so-SO",
 };
 
 function detectLocale(): Locale {
