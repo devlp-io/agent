@@ -416,7 +416,15 @@ func cachePrefixEnabled() bool {
 //
 // Custom DB prompts that reference {{.Now}} remain volatile inside staticPart.
 func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
-	body := WithPersona("worker", renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()}))
+	return workerSystemPartsForProfile(proxyAddr, caCert, dataDir, runDir, ComplexityProfile{Level: ComplexityComplex})
+}
+
+func workerSystemPartsForProfile(proxyAddr, caCert, dataDir, runDir string, profile ComplexityProfile) (staticPart, dynamicHead string) {
+	tmpl := workerDefaultTmpl
+	if profile.CompactPrompt {
+		tmpl = simpleWorkerTmpl
+	}
+	body := WithPersona("worker", renderSystem("worker", tmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()}))
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
@@ -556,8 +564,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// low-value calls. The rest of the SDK default tools (Read/Write/Edit/LS/Bash/Sleep)
 	// are kept as usual.
 	base = append(base, defaultToolsExcept(w.workDir, "MultiEdit", "Glob", "Grep")...)
+	intentSummaryStr := nodeSummary(intent)
+	profile := ClassifyTaskComplexity(intentSummaryStr, len(intentAssetIDs(intent)))
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
-	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, nodeSummary(intent)), "worker", base)
+	toolCtx := WithToolQuery(ctx, intentSummaryStr)
+	if profile.EnableToolRAG {
+		toolCtx = WithToolRAGTopK(toolCtx, profile.ToolRAGTopK)
+	}
+	tools, def, cleanup := AugmentTools(toolCtx, "worker", base)
 	defer cleanup()
 
 	// The intent is the worker's [sole duty, an invariant across the whole run] → it
@@ -579,8 +593,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	workerEnv := newDataEnvelope()
-	overview := renderWorkerGraphOverview(tsx.graphOverviewData(), workerEnv)
-	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	overview := renderWorkerGraphOverview(compactOverviewData(tsx.graphOverviewData(), profile.Level), workerEnv)
+	staticPart, dynamicTail := workerSystemPartsForProfile(w.proxyAddr, w.proxyCACert, w.workDir, runDir, profile)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
@@ -627,7 +641,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Provider:        w.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           withWebFetch(ctx, tools, w.proxyAddr, w.proxyCACert),
+		Tools:           WrapToolsWithCache(withWebFetch(ctx, tools, w.proxyAddr, w.proxyCACert), NewToolResultCache(30*time.Second)),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -651,7 +665,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// default (tools need no -x/-k).
 		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
 		WorkingDir: runDir,
-		MaxTurns:   w.turnCap(ctx), // 0 = unlimited (configurable in agent management); clamped by the intent budget
+		MaxTurns:   minPositive(w.turnCap(ctx), profile.MaxWorkerTurns), // adaptive cap for simple/moderate; 0 = unlimited (configurable in agent management); clamped by the intent budget
 		// Wall-clock budget, judged at turn boundaries without interrupting mid-flight;
 		// 0 = unlimited. When a task-level deadline exists, clamp to min(own budget, time
 		// until the deadline) so this run naturally enters wrap-up when the task hits its
@@ -670,7 +684,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Compaction:    compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
 		Todos:         actool.NewTodoStore(),                  // session-level scratch todos (TodoWrite), pure planning, discarded on exit
 		NonStreaming:  w.nonStreaming(),                       // when this profile selects non-streaming, use Provider.Complete
-		MaxTokens:     w.maxTokens(),                          // 0 = send no cap; the server default decides
+		MaxTokens:     minPositive(w.maxTokens(), profile.MaxOutputTokens), // 0 = send no cap; the server default decides
 
 		// On by default; ARTEX_UNTRUSTED_BOUNDARY=0 opts out: nonce-frame tool output as untrusted data.
 		UntrustedOutputBoundary: untrustedBoundaryEnabled(),

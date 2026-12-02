@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
@@ -503,7 +504,15 @@ Task goal: {{.Goal}}
 No duplicates, no padding; but when the goal is unmet and there are uncovered, deeper plays, dispatch them. Concise, focused, efficient.`
 
 func plannerSystem(goal, dataDir, workDir string) string {
-	body := WithPersona("planner", renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()}))
+	return plannerSystemForProfile(goal, dataDir, workDir, ComplexityProfile{Level: ComplexityComplex})
+}
+
+func plannerSystemForProfile(goal, dataDir, workDir string, profile ComplexityProfile) string {
+	tmpl := plannerDefaultTmpl
+	if profile.CompactPrompt {
+		tmpl = simplePlannerTmpl
+	}
+	body := WithPersona("planner", renderSystem("planner", tmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()}))
 	return body + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock()
 }
 
@@ -544,8 +553,13 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// Domain tools + the basic default tool set (Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash).
 	// When the asset-coverage feature is off, drop add_task_scope/list_untested_assets (not in the prompt).
 	base := append(tsx.DropCoverageTools(tsx.PlannerTools()), defaultTools(p.workDir)...)
+	profile := ClassifyTaskComplexity(goal, 0)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
-	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, plannerToolQuery(goal, triggers)), "planner", base)
+	toolCtx := WithToolQuery(ctx, plannerToolQuery(goal, triggers))
+	if profile.EnableToolRAG {
+		toolCtx = WithToolRAGTopK(toolCtx, profile.ToolRAGTopK)
+	}
+	tools, def, cleanup := AugmentTools(toolCtx, "planner", base)
 	defer cleanup()
 	// The key situation (just-finished intents + the pre-fetched full graph) goes into
 	// [this round's user input] (see input below); the system prompt keeps only the
@@ -555,7 +569,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// risk). situational is spliced into input below.
 	// One envelope (one fresh nonce) per user message (#124, F3).
 	env := newDataEnvelope()
-	situational := plannerSituational(triggers, storeTriggerLookup(ts), tsx.graphOverviewData(), env)
+	overviewData := compactOverviewData(tsx.graphOverviewData(), profile.Level)
+	situational := plannerSituational(triggers, storeTriggerLookup(ts), overviewData, env)
 	// Task-level deadline / endgame mode (injected via ctx, see taskclock.go). On the
 	// endgame round, the task-timeout planner wrap-up prompt is spliced into this
 	// round's user input (along with situational) as [this round's operating
@@ -574,7 +589,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// The main run directory <workDir>/tasks/<taskID>/main; create it first.
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystem(goal, p.workDir, taskDir) + frameLessonsBlock(p.lessonsBlock)
+	sysBody := plannerSystemForProfile(goal, p.workDir, taskDir, profile) + frameLessonsBlock(p.lessonsBlock)
 	constraints := ""
 	if p.wantConstraints() {
 		constraints = constraintBlock(ts)
@@ -593,7 +608,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		Provider:        p.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           withWebFetch(ctx, tools, p.proxyAddr, p.proxyCACert), // WebFetch: route through the recording proxy for traceability; load the proxy CA to verify MITM-re-signed HTTPS certs; every redirect hop is gated
+		Tools:           WrapToolsWithCache(withWebFetch(ctx, tools, p.proxyAddr, p.proxyCACert), NewToolResultCache(30*time.Second)), // WebFetch: route through the recording proxy for traceability; load the proxy CA to verify MITM-re-signed HTTPS certs; every redirect hop is gated
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -612,8 +627,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		BashEnv:               proxyEnv(p.proxyAddr, p.proxyCACert), // Bash subcommands go through the proxy + trust its CA by default
 		WorkingDir:            taskDir,                              // the main run directory <workDir>/tasks/<taskID>/main
 		ToolOutputDir:         TaskToolOutputDir(p.workDir, taskID, taskDir),
-		MaxTurns:              p.maxTurns, // 0 = unlimited (configurable in agent management)
-		MaxDuration:           maxDur,     // 0=unlimited; with a deadline = time remaining until it
+		MaxTurns:              minPositive(p.maxTurns, profile.MaxPlannerTurns), // adaptive cap for simple/moderate; 0 = unlimited (configurable in agent management)
+		MaxDuration:           maxDur,                                         // 0=unlimited; with a deadline = time remaining until it
 		Compaction:            compactionConfig(p.compactionWindow()),
 		// Planning todos shared across wake-ups: keep the serial chain across rounds (the session is new; the store isn't).
 		Todos: p.todoFor(ts.ID()),
@@ -623,8 +638,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		// being woken afterwards. When clamped (by the task deadline), use PromptByReason
 		// instead (see wrapupSettlementForTask).
 		Settlement:   settle,
-		NonStreaming: p.nonStreaming(), // when this profile selects non-streaming, use Provider.Complete
-		MaxTokens:    p.maxTokens(),    // 0 = send no cap; the server default decides
+		NonStreaming: p.nonStreaming(),                                   // when this profile selects non-streaming, use Provider.Complete
+		MaxTokens:    minPositive(p.maxTokens(), profile.MaxOutputTokens), // 0 = send no cap; the server default decides
 
 		// On by default; ARTEX_UNTRUSTED_BOUNDARY=0 opts out: nonce-frame tool output as untrusted data.
 		UntrustedOutputBoundary: untrustedBoundaryEnabled(),

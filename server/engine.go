@@ -993,6 +993,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			log.Printf("[planner] task %s quiet: work in flight, goals unchanged, edge round skipped", t.ID)
 			return
 		}
+		if src == "heartbeat" && agent.ClassifyTaskComplexity(t.Goal, 0).SkipPatrolHeartbeat && t.Store != nil {
+			if active, err := t.Store.HasActiveIntent(); err == nil && active {
+				log.Printf("[planner] task %s simple: skipping patrol heartbeat while worker active", t.ID)
+				return
+			}
+		}
 		if !e.beginTaskOperation(t.ID) {
 			return
 		}

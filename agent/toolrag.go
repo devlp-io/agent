@@ -34,11 +34,18 @@ var toolRAGCore = map[string]bool{
 }
 
 type toolQueryKey struct{}
+type toolRAGTopKKey struct{}
 
 // WithToolQuery attaches the retrieval query (goal + current intent/round summary)
 // read by AugmentTools. No query = no projection.
 func WithToolQuery(ctx context.Context, q string) context.Context {
 	return context.WithValue(ctx, toolQueryKey{}, q)
+}
+
+// WithToolRAGTopK requests adaptive Tool RAG projection for this run with at most
+// k non-core tools (unless ARTEX_TOOL_RAG explicitly disables it).
+func WithToolRAGTopK(ctx context.Context, k int) context.Context {
+	return context.WithValue(ctx, toolRAGTopKKey{}, k)
 }
 
 // ToolScorer returns one relevance score per tool (same order as tools); higher is
@@ -169,16 +176,24 @@ func toolRAGKeep(deferred []string) map[string]bool {
 	return keep
 }
 
-// applyToolRAG is the AugmentTools hook. Off unless ARTEX_TOOL_RAG is enabled.
+// applyToolRAG is the AugmentTools hook. Enabled via ARTEX_TOOL_RAG or adaptive WithToolRAGTopK.
 func applyToolRAG(ctx context.Context, agentKey string, tools []actool.CoreTool, deferred []string, score ToolScorer) []actool.CoreTool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(toolRAGEnv))) {
-	case "1", "true", "on", "yes":
-	default:
+	envVal := strings.ToLower(strings.TrimSpace(os.Getenv(toolRAGEnv)))
+	if envVal == "0" || envVal == "false" || envVal == "off" || envVal == "no" {
+		return tools
+	}
+	ctxK, hasCtxK := ctx.Value(toolRAGTopKKey{}).(int)
+	envEnabled := envVal == "1" || envVal == "true" || envVal == "on" || envVal == "yes"
+	if !envEnabled && (!hasCtxK || ctxK <= 0) {
 		return tools
 	}
 	k, kerr := strconv.Atoi(strings.TrimSpace(os.Getenv(toolRAGTopKEnv)))
 	if kerr != nil || k <= 0 {
-		k = toolRAGDefaultK
+		if hasCtxK && ctxK > 0 {
+			k = ctxK
+		} else {
+			k = toolRAGDefaultK
+		}
 	}
 	query, _ := ctx.Value(toolQueryKey{}).(string)
 	out, projected, err := projectTools(query, tools, toolRAGKeep(deferred), k, score)

@@ -403,3 +403,48 @@ func applyCostEur(d *DB, out []ProfileUsage) error {
 	}
 	return nil
 }
+
+// TaskUsageSummary aggregates real token usage, cache hits, and recorded API
+// cost / user charge for a single task from llm_usage and usage_events.
+type TaskUsageSummary struct {
+	TaskID             string  `json:"task_id"`
+	Calls              int     `json:"calls"`
+	InputTokens        int     `json:"input_tokens"`
+	OutputTokens       int     `json:"output_tokens"`
+	CacheReadTokens    int     `json:"cache_read_tokens"`
+	CacheWriteTokens   int     `json:"cache_write_tokens"`
+	CacheHitRatio      float64 `json:"cache_hit_ratio"`
+	ProviderCostMicros int64   `json:"provider_cost_micros"`
+	UserChargeMicros   int64   `json:"user_charge_micros"`
+}
+
+// TaskUsageAndCostSummary returns actual metered tokens and recorded costs for taskID.
+func (d *DB) TaskUsageAndCostSummary(taskID string) (TaskUsageSummary, error) {
+	out := TaskUsageSummary{TaskID: taskID}
+	if d == nil || taskID == "" {
+		return out, nil
+	}
+	err := d.QueryRow(`
+SELECT COUNT(*),
+       COALESCE(SUM(input_tokens), 0),
+       COALESCE(SUM(output_tokens), 0),
+       COALESCE(SUM(cache_read), 0),
+       COALESCE(SUM(cache_write), 0)
+FROM llm_usage
+WHERE task_id = $1`, taskID).Scan(
+		&out.Calls, &out.InputTokens, &out.OutputTokens, &out.CacheReadTokens, &out.CacheWriteTokens,
+	)
+	if err != nil {
+		return out, err
+	}
+	if out.InputTokens > 0 {
+		out.CacheHitRatio = float64(out.CacheReadTokens) / float64(out.InputTokens)
+	}
+	if tid, err := strconv.ParseInt(taskID, 10, 64); err == nil && tid > 0 {
+		_ = d.QueryRow(`
+SELECT COALESCE(SUM(provider_cost_micros), 0), COALESCE(SUM(user_charge_micros), 0)
+FROM usage_events
+WHERE task_id = $1`, tid).Scan(&out.ProviderCostMicros, &out.UserChargeMicros)
+	}
+	return out, nil
+}
