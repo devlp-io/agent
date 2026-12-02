@@ -107,22 +107,24 @@ export function MainContent({ children }: { children: ReactNode }) {
       {updateBanner}
       <header
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
-          "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:bg-background/50 [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
+          "flex h-12 shrink-0 items-center gap-2 border-b bg-card/85 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
+          "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:bg-card/80 [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
         )}
       >
-        <div className="flex w-full items-center justify-between px-4 lg:px-6">
-          <div className="flex items-center gap-1 lg:gap-2">
-            <SidebarTrigger className="-ml-1" />
+        <div className="flex w-full items-center justify-between px-3 sm:px-4 lg:px-6">
+          <div className="flex min-w-0 items-center gap-1 lg:gap-2">
+            <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-primary" />
             <Separator
               orientation="vertical"
-              className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
+              className="mx-1.5 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center sm:mx-2"
             />
             <SearchDialog />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {version && (
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">{t("Version · {version}", { version })}</span>
+              <span className="hidden rounded-full border border-primary/15 bg-primary/8 px-2.5 py-0.5 font-medium text-primary text-xs tabular-nums sm:inline-flex">
+                {t("Version · {version}", { version })}
+              </span>
             )}
             <LayoutControls />
             <ThemeSwitcher />

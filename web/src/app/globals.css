@@ -53,79 +53,78 @@
   --font-sans: var(--font-sans);
 }
 
-/* Default theme styles (used when no data-theme-preset is set or when 'default' is selected).
-These serve as the fallback; there is no separate default.css file. */
+/* SOM-SCAN Light & Blue Theme (default when no data-theme-preset is set or when 'default' is selected). */
 :root {
   --radius: 0.625rem;
+  --background: oklch(0.984 0.004 248);
+  --foreground: oklch(0.208 0.042 265.755);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.208 0.042 265.755);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.208 0.042 265.755);
+  --primary: oklch(0.546 0.215 262.881);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.955 0.016 250);
+  --secondary-foreground: oklch(0.279 0.064 260);
+  --muted: oklch(0.958 0.01 248);
+  --muted-foreground: oklch(0.495 0.032 256);
+  --accent: oklch(0.942 0.028 252);
+  --accent-foreground: oklch(0.42 0.175 262);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --border: oklch(0.908 0.014 250);
+  --input: oklch(0.908 0.014 250);
+  --ring: oklch(0.546 0.215 262.881);
+  --chart-1: oklch(0.546 0.215 262.881);
+  --chart-2: oklch(0.623 0.188 252);
+  --chart-3: oklch(0.685 0.148 228);
+  --chart-4: oklch(0.47 0.18 268);
+  --chart-5: oklch(0.75 0.12 215);
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.245 0.036 260);
+  --sidebar-primary: oklch(0.546 0.215 262.881);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.945 0.032 252);
+  --sidebar-accent-foreground: oklch(0.44 0.195 262.5);
+  --sidebar-border: oklch(0.912 0.014 250);
+  --sidebar-ring: oklch(0.546 0.215 262.881);
 
   /* fonts */
   --font-sans: var(--font-geist);
   --font-mono: var(--font-geist-mono);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: oklch(0.155 0.018 260);
+  --foreground: oklch(0.975 0.005 250);
+  --card: oklch(0.205 0.02 260);
+  --card-foreground: oklch(0.975 0.005 250);
+  --popover: oklch(0.205 0.02 260);
+  --popover-foreground: oklch(0.975 0.005 250);
+  --primary: oklch(0.623 0.214 259.815);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.265 0.028 260);
+  --secondary-foreground: oklch(0.975 0.005 250);
+  --muted: oklch(0.265 0.025 260);
+  --muted-foreground: oklch(0.71 0.022 255);
+  --accent: oklch(0.285 0.045 260);
+  --accent-foreground: oklch(0.84 0.11 255);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.623 0.214 259.815);
+  --chart-1: oklch(0.623 0.214 259.815);
+  --chart-2: oklch(0.69 0.17 240);
+  --chart-3: oklch(0.74 0.14 215);
+  --chart-4: oklch(0.56 0.2 270);
+  --chart-5: oklch(0.8 0.11 205);
+  --sidebar: oklch(0.185 0.02 260);
+  --sidebar-foreground: oklch(0.96 0.008 250);
+  --sidebar-primary: oklch(0.623 0.214 259.815);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.275 0.05 260);
+  --sidebar-accent-foreground: oklch(0.86 0.11 255);
+  --sidebar-border: oklch(1 0 0 / 11%);
+  --sidebar-ring: oklch(0.623 0.214 259.815);
 }
 
 @layer base {
@@ -134,7 +133,7 @@ These serve as the fallback; there is no separate default.css file. */
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground selection:bg-primary/15 selection:text-primary;
     font-family: var(--font-sans), system-ui, sans-serif;
   }
   html {

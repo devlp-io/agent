@@ -131,13 +131,13 @@ export default function LoginPage() {
   return (
     <div className="flex h-dvh">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
+      <div className="hidden flex-col items-center justify-center bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-700 p-12 text-center text-white lg:flex lg:w-1/3">
         <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
+          <div className="absolute size-80 rounded-full border border-white/15" />
+          <div className="absolute size-60 rounded-full border border-white/20" />
+          <div className="absolute size-40 rounded-full border border-white/30" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/somscan-logo.svg" alt="SOM-SCAN" width={160} height={160} className="relative rounded-3xl" />
+          <img src="/somscan-logo.svg" alt="SOM-SCAN" width={160} height={160} className="relative rounded-3xl shadow-2xl ring-2 ring-white/25" />
         </div>
       </div>
 

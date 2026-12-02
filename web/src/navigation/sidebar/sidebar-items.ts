@@ -70,16 +70,22 @@ export interface NavGroup {
 export const sidebarItems: NavGroup[] = [
   {
     id: 1,
-    label: t("Functions"),
+    label: t("Operations"),
     items: [
       { id: "dashboard", title: t("Dashboard"), url: "/dashboard", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
+      { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
+    ],
+  },
+  {
+    id: 2,
+    label: t("Telemetry & Workspace"),
+    items: [
       { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
       { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
-      { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
       { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
       { id: "devices", title: t("Connected Devices"), url: "/function/devices", icon: Laptop },
@@ -87,8 +93,8 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
   {
-    id: 2,
-    label: t("System"),
+    id: 3,
+    label: t("Platform & Guardrails"),
     items: [
       { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },
       { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot },
@@ -106,7 +112,7 @@ export const sidebarItems: NavGroup[] = [
 ];
 
 export const adminSidebarGroup: NavGroup = {
-  id: 3,
+  id: 4,
   label: "Admin Console",
   items: [
     { id: "admin-overview", title: "Overview", url: "/admin", icon: ShieldCheck },

@@ -37,14 +37,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
-      <SidebarHeader>
+      <SidebarHeader className="border-b border-sidebar-border/70 pb-3">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild>
+            <SidebarMenuButton asChild size="lg" className="hover:bg-transparent active:bg-transparent">
               <Link prefetch={false} href="/function/tasks">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/somscan-logo.svg" alt="SOM-SCAN" width={32} height={32} className="shrink-0 rounded-lg" />
-                <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+                <img src="/somscan-logo.svg" alt="SOM-SCAN" width={32} height={32} className="shrink-0 rounded-lg shadow-xs ring-1 ring-primary/20" />
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 group-data-[collapsible=icon]:hidden">
+                  <span className="truncate font-bold tracking-tight text-base text-foreground">{APP_CONFIG.name}</span>
+                  <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                    SecOps
+                  </span>
+                </div>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
