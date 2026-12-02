@@ -1,50 +1,62 @@
 @echo off
 rem SOM-SCAN launcher for Windows (PowerShell, cmd, Windows Terminal).
-rem First run / broken environment starts the guided setup, then runs the CLI.
 setlocal EnableExtensions
 
 set "DIR=%~dp0"
-set "VENV=%DIR%.venv"
-set "PY=%VENV%\Scripts\python.exe"
+set "ARG1=%~1"
 
-rem Locate system Python for the setup script.
-set "SYS="
-where py.exe >nul 2>&1
-if %ERRORLEVEL% EQU 0 set "SYS=py -3"
-if not defined SYS (
-    where python.exe >nul 2>&1
-    if %ERRORLEVEL% EQU 0 set "SYS=python.exe"
+if /I "%ARG1%"=="web" goto web_only
+if /I "%ARG1%"=="connect" goto py_cli
+if /I "%ARG1%"=="login" goto py_cli
+if /I "%ARG1%"=="logout" goto py_cli
+if /I "%ARG1%"=="profiles" goto py_cli
+if /I "%ARG1%"=="whoami" goto py_cli
+if /I "%ARG1%"=="switch" goto py_cli
+if /I "%ARG1%"=="status" goto py_cli
+if /I "%ARG1%"=="devices" goto py_cli
+if /I "%ARG1%"=="tasks" goto py_cli
+if /I "%ARG1%"=="gui" goto py_cli
+if /I "%ARG1%"=="-h" goto py_cli
+if /I "%ARG1%"=="--help" goto py_cli
+if /I "%ARG1%"=="-v" goto py_cli
+if /I "%ARG1%"=="--version" goto py_cli
+
+where wsl.exe >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    for /f "delims=" %%P in ('wsl wslpath -u "%DIR%"') do set "WSL_DIR=%%P"
+    wsl bash -lc "cd '%WSL_DIR%' && ./somscan %*"
+    exit /b %ERRORLEVEL%
 )
-if not defined SYS (
-    echo [somscan] Python 3.10+ was not found. Install it from https://python.org
+
+echo [somscan] Full stack on Windows requires WSL2 (Ubuntu). Run 'wsl --install' or use 'somscan web' / 'somscan connect'.
+exit /b 1
+
+:web_only
+where npm.cmd >nul 2>&1 || (
+    echo [somscan] Node.js / npm is required for 'somscan web'. Install from https://nodejs.org
     exit /b 1
 )
-
-set "SETUP_ARGS=--auto"
-if /I "%SOMSCAN_SKIP_TOOLKITS%"=="1" set "SETUP_ARGS=--auto --no-toolkits"
-
-if not exist "%PY%" goto setup
-"%PY%" -c "import rich, textual, openai, httpx, dotenv, requests" >nul 2>&1
-if errorlevel 1 goto setup
-goto run
-
-:setup
-echo [somscan] environment incomplete - starting guided setup...
-%SYS% "%DIR%somscan.py" setup %SETUP_ARGS%
-if errorlevel 1 (
-    echo [somscan] setup failed. Run: somscan setup
-    exit /b 1
+pushd "%DIR%web"
+if not exist "node_modules\.bin\next.cmd" (
+    echo [somscan] Installing frontend dependencies...
+    call npm.cmd ci --ignore-scripts
+    if errorlevel 1 exit /b 1
 )
-if not exist "%PY%" (
-    echo [somscan] no usable environment. Run: somscan setup
-    exit /b 1
-)
-"%PY%" -c "import rich, textual, openai, httpx, dotenv, requests" >nul 2>&1
-if errorlevel 1 (
-    echo [somscan] environment is still incomplete. Run: somscan setup
-    exit /b 1
-)
-
-:run
-"%PY%" "%DIR%somscan.py" %*
+echo [somscan] Starting Next.js web dev server at http://localhost:3000
+call npm.cmd run dev -- -p 3000
+popd
 exit /b %ERRORLEVEL%
+
+:py_cli
+where py.exe >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    py -3 "%DIR%somscan.py" %*
+    exit /b %ERRORLEVEL%
+)
+where python.exe >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    python.exe "%DIR%somscan.py" %*
+    exit /b %ERRORLEVEL%
+)
+echo [somscan] Python 3.10+ is required. Install from https://python.org
+exit /b 1

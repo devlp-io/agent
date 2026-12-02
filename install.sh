@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
-# SOM-SCAN one-time installer for Linux, macOS, WSL2 Ubuntu, and Termux.
-# Creates the local environment, installs core toolkits, and puts `somscan`
-# on your PATH so it works from any directory.
+# SOM-SCAN installer for Linux, macOS, and WSL2.
+# Links `somscan` onto PATH so `somscan`, `somscan web`, and CLI commands work globally.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${PREFIX:-$HOME/.local}"
 BIN="$PREFIX/bin"
-SKIP_TOOLKITS="${SOMSCAN_SKIP_TOOLKITS:-0}"
-CLI_ONLY="${SOMSCAN_CLI_ONLY:-0}"
 
 for a in "$@"; do
     case "$a" in
-        --cli-only) CLI_ONLY=1; SKIP_TOOLKITS=1 ;;
-        --no-toolkits) SKIP_TOOLKITS=1 ;;
+        --cli-only|--no-toolkits) ;; # kept for backwards compatibility
         --prefix=*) PREFIX="${a#*=}"; BIN="$PREFIX/bin" ;;
         -h|--help)
-            echo "usage: ./install.sh [--cli-only] [--no-toolkits] [--prefix=/path]"
+            echo "usage: ./install.sh [--prefix=/path]"
             exit 0 ;;
     esac
 done
@@ -26,26 +22,12 @@ echo "  SOM-SCAN installer"
 echo "  repo: $DIR"
 echo "========================================================"
 
-PY_SYS="$(command -v python3 || command -v python)"
-[ -n "$PY_SYS" ] || { echo "[!] Python 3.10+ not found." >&2; exit 1; }
+PY_SYS="$(command -v python3 || command -v python || true)"
+[ -n "$PY_SYS" ] || { echo "[!] Python 3.10+ is required." >&2; exit 1; }
 "$PY_SYS" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" || {
     echo "[!] Python 3.10+ is required." >&2
     exit 1
 }
-
-if [ "$CLI_ONLY" != "1" ]; then
-    SETUP_ARGS=(--auto)
-    [ "$SKIP_TOOLKITS" = "1" ] && SETUP_ARGS+=(--no-toolkits)
-    "$PY_SYS" "$DIR/setup_tui.py" "${SETUP_ARGS[@]}" || {
-        echo "[!] setup failed — fix the error above and re-run ./install.sh" >&2
-        exit 1
-    }
-    VENV_PY="$DIR/.venv/bin/python"
-    if [ ! -x "$VENV_PY" ] || ! "$VENV_PY" -c "import rich, textual, openai, httpx, dotenv, requests" >/dev/null 2>&1; then
-        echo "[!] core environment is incomplete — run ./somscan setup" >&2
-        exit 1
-    fi
-fi
 
 mkdir -p "$BIN"
 ln -sf "$DIR/somscan" "$BIN/somscan"
@@ -69,9 +51,10 @@ esac
 
 echo
 echo "[✓] installed: $BIN/somscan"
-echo "    somscan            launch the CLI"
-echo "    somscan gui        start the web console in the background"
-echo "    somscan gui stop   stop the web console"
+echo "    somscan            prepare & start DB + Go backend + Next.js web"
+echo "    somscan web        start Next.js web dev server only"
+echo "    somscan connect    connect remote CLI with an admin token"
+echo "    somscan login      authenticate remote CLI"
 echo
 echo "If 'somscan' is not found, open a new terminal or run:"
 echo "    export PATH=\"$BIN:\$PATH\""

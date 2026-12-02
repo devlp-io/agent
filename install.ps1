@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    SOM-SCAN one-time installer for Windows (PowerShell).
+    SOM-SCAN installer for Windows (PowerShell).
 .DESCRIPTION
-    Creates the local environment, installs core toolkits, and puts `somscan`
-    on the user PATH so it works from any directory (PowerShell, cmd, Terminal).
+    Puts `somscan` on the user PATH so `somscan`, `somscan web`, and remote CLI commands
+    work from any directory in PowerShell, cmd, or Windows Terminal.
 #>
 param(
     [switch]$NoToolkits,
@@ -18,25 +18,10 @@ Write-Host "  SOM-SCAN installer"
 Write-Host "  repo: $ScriptDir"
 Write-Host "========================================================"
 
-# Trigger the bootstrap path in somscan.ps1 (venv + requirements + toolkits).
-if ($NoToolkits) { $env:SOMSCAN_SKIP_TOOLKITS = "1" }
-& (Join-Path $ScriptDir "somscan.ps1") --version | Out-Null
-$Py = Join-Path $ScriptDir ".venv\Scripts\python.exe"
-if (-not (Test-Path $Py)) {
-    Write-Error "Setup did not create .venv. Re-run this installer."
-    exit 1
-}
-& $Py -c "import rich, textual, openai, httpx, dotenv, requests" 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Core environment is incomplete. Run: somscan setup"
-    exit 1
-}
-
 $Bin = Join-Path $Prefix "bin"
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 
 $Cmd = Join-Path $Bin "somscan.cmd"
-
 @"
 @echo off
 call "$ScriptDir\somscan.bat" %*
@@ -51,8 +36,8 @@ if ($parts -notcontains $Bin) {
 
 Write-Host ""
 Write-Host "[OK] installed: $Cmd"
-Write-Host "     somscan            launch the CLI"
-Write-Host "     somscan gui        start the web console in the background"
-Write-Host "     somscan gui stop   stop the web console"
+Write-Host "     somscan            prepare & start DB + Go backend + Next.js web (via WSL)"
+Write-Host "     somscan web        start Next.js web dev server only"
+Write-Host "     somscan connect    connect remote CLI with an admin token"
 Write-Host ""
 Write-Host "Open a NEW terminal (so PATH refreshes), then run: somscan"
