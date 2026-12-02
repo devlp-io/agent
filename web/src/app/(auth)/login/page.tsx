@@ -94,10 +94,17 @@ export default function LoginPage() {
           setAuthTab("signin");
           return;
         }
+        const identifier = email.trim();
+        if (authTab === "signin" && !identifier.includes("@")) {
+          const { token } = await api.login(identifier || "SOM-SCAN", password);
+          auth.setToken(token);
+          window.location.replace("/function/tasks");
+          return;
+        }
         const res =
           authTab === "signup"
-            ? await firebaseSignUp(email.trim(), password, displayName.trim())
-            : await firebaseSignIn(email.trim(), password);
+            ? await firebaseSignUp(identifier, password, displayName.trim())
+            : await firebaseSignIn(identifier, password);
         auth.setToken(res.idToken);
         await platformApi.syncAuth().catch(() => {});
         if (authTab === "signup") {
@@ -190,14 +197,14 @@ export default function LoginPage() {
                   </div>
                 )}
                 <div className="space-y-1.5">
-                  <Label htmlFor="email">Email</Label>
+                  <Label htmlFor="email">{authTab === "signin" ? "Username or Email" : "Email"}</Label>
                   <Input
                     id="email"
-                    type="email"
+                    type={authTab === "signin" ? "text" : "email"}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="operator@company.com"
-                    autoComplete="email"
+                    placeholder={authTab === "signin" ? "devlp or operator@company.com" : "operator@company.com"}
+                    autoComplete={authTab === "signin" ? "username" : "email"}
                     required
                   />
                 </div>
