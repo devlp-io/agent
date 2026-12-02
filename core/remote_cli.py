@@ -368,15 +368,16 @@ def run_remote_command(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_conn = sub.add_parser("connect", help="Connect a user profile using a single-use admin/web token")
-    p_conn.add_argument("--token", required=True, help="Single-use connection token")
-    p_conn.add_argument("--api", default=DEFAULT_API_URL, help="SOM-SCAN API base URL")
+    p_conn.add_argument("token_pos", nargs="?", default="", help="Single-use connection token")
+    p_conn.add_argument("--token", default="", help="Single-use connection token")
+    p_conn.add_argument("--api", "--server", dest="api", default=DEFAULT_API_URL, help="SOM-SCAN API base URL")
     p_conn.add_argument("--name", default="", help="Friendly device name")
     p_conn.add_argument("--profile", default="", help="Local profile name (for multi-user switching)")
 
     p_login = sub.add_parser("login", help="Authenticate with username/password or Firebase email/password")
     p_login.add_argument("--username", default="", help="Local account username (e.g. devlp or operator1)")
     p_login.add_argument("--email", default="", help="Firebase account email")
-    p_login.add_argument("--api", default=DEFAULT_API_URL, help="SOM-SCAN API base URL")
+    p_login.add_argument("--api", "--server", dest="api", default=DEFAULT_API_URL, help="SOM-SCAN API base URL")
     p_login.add_argument("--firebase-key", default=DEFAULT_FIREBASE_KEY, help="Firebase Web API key")
     p_login.add_argument("--name", default="", help="Friendly device name")
     p_login.add_argument("--profile", default="", help="Local profile name")
@@ -391,23 +392,27 @@ def run_remote_command(argv: list[str]) -> int:
     p_sw.add_argument("profile", help="Profile name to activate")
 
     p_status = sub.add_parser("status", help="Show authenticated user, credit balance, and device status")
-    p_status.add_argument("--api", default="", help="Override SOM-SCAN API base URL")
+    p_status.add_argument("--api", "--server", dest="api", default="", help="Override SOM-SCAN API base URL")
     p_status.add_argument("--profile", default="", help="Use a specific stored profile")
     p_status.add_argument("--json", action="store_true", help="Output raw JSON")
 
     p_dev = sub.add_parser("devices", help="List or revoke connected CLI devices")
-    p_dev.add_argument("--api", default="", help="Override SOM-SCAN API base URL")
+    p_dev.add_argument("--api", "--server", dest="api", default="", help="Override SOM-SCAN API base URL")
     p_dev.add_argument("--profile", default="", help="Use a specific stored profile")
     p_dev.add_argument("--revoke", type=int, default=0, help="Revoke device by numeric ID")
 
     p_tasks = sub.add_parser("tasks", help="List remote assessment tasks accessible to this account")
-    p_tasks.add_argument("--api", default="", help="Override SOM-SCAN API base URL")
+    p_tasks.add_argument("--api", "--server", dest="api", default="", help="Override SOM-SCAN API base URL")
     p_tasks.add_argument("--profile", default="", help="Use a specific stored profile")
 
     ns = parser.parse_args(argv)
     try:
         if ns.command == "connect":
-            res = connect_with_token(ns.api, ns.token, device_name=ns.name, profile=ns.profile)
+            tok = (ns.token or ns.token_pos).strip()
+            if not tok:
+                print("[!] Connection token is required (pass <TOKEN> or --token <TOKEN>).", file=sys.stderr)
+                return 2
+            res = connect_with_token(ns.api, tok, device_name=ns.name, profile=ns.profile)
             dev = res.get("device") or {}
             print(f"[+] Connected profile '{res.get('profile')}' on '{dev.get('device_name')}' (id={dev.get('id')}, user={dev.get('user_id')})")
             return 0
