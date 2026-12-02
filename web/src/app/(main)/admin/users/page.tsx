@@ -184,6 +184,26 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function handleDeleteUser(u: PlatformUser) {
+    const label = u.username || u.display_name || u.email;
+    if (!window.confirm(`Permanently delete user "${label}" and all of their CLI devices and credit history?`)) {
+      return;
+    }
+    setError("");
+    setNotice("");
+    try {
+      await platformApi.adminDeleteUser(u.id);
+      if (selectedUser?.id === u.id) {
+        setManageOpen(false);
+        setSelectedUser(null);
+      }
+      setNotice(`Deleted user "${label}".`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete user");
+    }
+  }
+
   async function handleCreditAction(sign: 1 | -1) {
     if (!selectedUser) return;
     const raw = Number(creditAmount);
@@ -362,10 +382,22 @@ export default function AdminUsersPage() {
                     </TableCell>
                     <TableCell className="text-right font-mono">{formatUSD(u.credit_balance_micros)}</TableCell>
                     <TableCell className="text-right">
-                      <Button size="sm" variant="outline" onClick={() => void openManage(u)}>
-                        <UserCog className="mr-2 h-4 w-4" />
-                        Manage
-                      </Button>
+                      <div className="inline-flex items-center gap-2">
+                        <Button size="sm" variant="outline" onClick={() => void openManage(u)}>
+                          <UserCog className="mr-2 h-4 w-4" />
+                          Manage
+                        </Button>
+                        {u.id !== currentUser.id && u.id !== "local-admin" && (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            title="Delete user"
+                            onClick={() => void handleDeleteUser(u)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))
@@ -536,7 +568,15 @@ export default function AdminUsersPage() {
                   </select>
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  {selectedUser.id !== currentUser.id && selectedUser.id !== "local-admin" && (
+                    <Button type="button" variant="destructive" onClick={() => void handleDeleteUser(selectedUser)}>
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      Delete User
+                    </Button>
+                  )}
+                </div>
                 <Button type="submit">Save Profile Changes</Button>
               </div>
             </form>

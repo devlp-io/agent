@@ -48,6 +48,7 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/users", s.adminCreateUser)
 	mux.HandleFunc("GET /api/admin/users/{id}", s.adminGetUser)
 	mux.HandleFunc("PATCH /api/admin/users/{id}", s.adminUpdateUser)
+	mux.HandleFunc("DELETE /api/admin/users/{id}", s.adminDeleteUser)
 	mux.HandleFunc("POST /api/admin/users/{id}/credits", s.adminAdjustCredits)
 	mux.HandleFunc("POST /api/admin/users/{id}/connect-token", s.adminCreateUserConnectToken)
 	mux.HandleFunc("POST /api/admin/users/{id}/devices", s.adminAddUserDevice)
@@ -779,6 +780,36 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	pg.InsertAuditLog(admin.UserID, "admin.user.updated", "user", targetID, fmt.Sprintf("role=%s status=%s pw_reset=%v", u.Role, u.Status, newHash != ""), clientIP(r, s.trustedProxies))
 	writeJSON(w, 200, map[string]any{"user": u})
+}
+
+func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	admin, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	if targetID == "" {
+		writeErr(w, 400, "user id is required")
+		return
+	}
+	if targetID == admin.UserID {
+		writeErr(w, 400, "cannot delete your own signed-in admin account")
+		return
+	}
+	if targetID == "local-admin" {
+		writeErr(w, 400, "cannot delete built-in local-admin account")
+		return
+	}
+	if err := pg.DeletePlatformUser(targetID); err != nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	pg.InsertAuditLog(admin.UserID, "admin.user.deleted", "user", targetID, "Deleted user account", clientIP(r, s.trustedProxies))
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) adminAdjustCredits(w http.ResponseWriter, r *http.Request) {

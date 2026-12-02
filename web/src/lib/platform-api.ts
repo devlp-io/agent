@@ -173,6 +173,8 @@ export const platformApi = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+  adminDeleteUser: (id: string) =>
+    http<{ ok: boolean }>(`/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
   adminAdjustCredits: (id: string, amount_usd: number, description: string) =>
     http<{ balance_micros: number }>(`/admin/users/${encodeURIComponent(id)}/credits`, {
       method: "POST",

@@ -326,6 +326,19 @@ WHERE id = $1`, userID, role, status)
 	return err
 }
 
+// DeletePlatformUser deletes a platform user and cascades its devices, tokens,
+// payments, usage events, and credit transactions.
+func (d *DB) DeletePlatformUser(userID string) error {
+	res, err := d.Exec(`DELETE FROM platform_users WHERE id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // AddCreditsIdempotent adds credits inside a transaction guarded by idempotency_key.
 func (d *DB) AddCreditsIdempotent(ctx context.Context, userID, txType string, amountMicros int64, desc string, paymentID *int64, idempotencyKey string) (int64, error) {
 	tx, err := d.BeginTx(ctx, nil)
