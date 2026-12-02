@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <!-- Monochrome white Concept 1 ribbon S for dark/blue hero surfaces -->
+  <path d="M128 34 L56 76 C50 79.5 48 85 48 92 L48 112 L128 66 Z" fill="#FFFFFF" fill-opacity="0.88"/>
+  <path d="M128 34 L200 76 C206 79.5 208 86 205 93 C202 100 194 103 187 99 L128 66 Z" fill="#FFFFFF" fill-opacity="1"/>
+  <path d="M48 92 C48 85 52 80 58 83 L144 133 L144 168 C144 173 139 175 134 172 L55 126 C50 123 48 118 48 112 Z" fill="#FFFFFF" fill-opacity="0.72"/>
+  <path d="M112 88 C112 83 117 81 122 84 L201 130 C206 133 208 138 208 144 L208 164 C208 171 204 176 198 173 L112 123 Z" fill="#FFFFFF" fill-opacity="0.92"/>
+  <path d="M128 222 L56 180 C50 176.5 48 170 51 163 C54 156 62 153 69 157 L128 190 Z" fill="#FFFFFF" fill-opacity="1"/>
+  <path d="M128 222 L200 180 C206 176.5 208 171 208 164 L208 144 L128 190 Z" fill="#FFFFFF" fill-opacity="0.85"/>
+</svg>
+

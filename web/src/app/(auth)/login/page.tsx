@@ -137,7 +137,9 @@ export default function LoginPage() {
           <div className="absolute size-60 rounded-full border border-white/20" />
           <div className="absolute size-40 rounded-full border border-white/30" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/somscan-logo.svg" alt="SOM-SCAN" width={160} height={160} className="relative rounded-3xl shadow-2xl ring-2 ring-white/25" />
+          <div className="relative flex size-40 items-center justify-center rounded-3xl bg-white/95 p-5 shadow-2xl ring-2 ring-white/30">
+            <img src="/somscan-logo.svg" alt="SOM-SCAN" width={120} height={120} className="size-full object-contain" />
+          </div>
         </div>
       </div>
 

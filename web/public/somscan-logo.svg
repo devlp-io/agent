@@ -1,6 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <rect width="100" height="100" rx="22" fill="#0b0b0d" />
-  <path d="M50 16 84 50 50 84 16 50Z" fill="none" stroke="#7c8cff" stroke-width="7" />
-  <circle cx="50" cy="50" r="9" fill="#a78bfa" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="som-tr" x1="128" y1="42" x2="206" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00D4FF"/>
+      <stop offset="100%" stop-color="#0082FF"/>
+    </linearGradient>
+    <linearGradient id="som-tl" x1="128" y1="40" x2="50" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0050DC"/>
+      <stop offset="100%" stop-color="#0074FF"/>
+    </linearGradient>
+    <linearGradient id="som-d1" x1="52" y1="96" x2="144" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#002D94"/>
+      <stop offset="45%" stop-color="#0066F5"/>
+      <stop offset="100%" stop-color="#00DCFF"/>
+    </linearGradient>
+    <linearGradient id="som-d2" x1="112" y1="88" x2="204" y2="158" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E0FF"/>
+      <stop offset="55%" stop-color="#006DF5"/>
+      <stop offset="100%" stop-color="#0035B0"/>
+    </linearGradient>
+    <linearGradient id="som-br" x1="204" y1="158" x2="128" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0035B0"/>
+      <stop offset="100%" stop-color="#005CE8"/>
+    </linearGradient>
+    <linearGradient id="som-bl" x1="128" y1="208" x2="50" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0078FF"/>
+      <stop offset="100%" stop-color="#00D4FF"/>
+    </linearGradient>
+  </defs>
 
+  <!-- Top-left arm (deep blue) -->
+  <path d="M128 34 L56 76 C50 79.5 48 85 48 92 L48 112 L128 66 Z" fill="url(#som-tl)"/>
+
+  <!-- Top-right arm (cyan -> blue, rounded end) -->
+  <path d="M128 34 L200 76 C206 79.5 208 86 205 93 C202 100 194 103 187 99 L128 66 Z" fill="url(#som-tr)"/>
+
+  <!-- Left diagonal ribbon fold (dark fold -> cyan inner tip) -->
+  <path d="M48 92 C48 85 52 80 58 83 L144 133 L144 168 C144 173 139 175 134 172 L55 126 C50 123 48 118 48 112 Z" fill="url(#som-d1)"/>
+
+  <!-- Right diagonal ribbon fold (cyan inner tip -> dark fold) -->
+  <path d="M112 88 C112 83 117 81 122 84 L201 130 C206 133 208 138 208 144 L208 164 C208 171 204 176 198 173 L112 123 Z" fill="url(#som-d2)"/>
+
+  <!-- Bottom-left arm (blue -> cyan, rounded end) -->
+  <path d="M128 222 L56 180 C50 176.5 48 170 51 163 C54 156 62 153 69 157 L128 190 Z" fill="url(#som-bl)"/>
+
+  <!-- Bottom-right arm (deep blue) -->
+  <path d="M128 222 L200 180 C206 176.5 208 171 208 164 L208 144 L128 190 Z" fill="url(#som-br)"/>
+</svg>
