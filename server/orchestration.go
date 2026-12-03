@@ -380,59 +380,71 @@ func (s *Server) resolveSpawnCompanyIDs(explicit []int64, companyName, parentRef
 	if len(out) > 0 {
 		return out
 	}
+	cs := s.companyStore()
+	if cs != nil {
+		if companies, err := cs.ListCompanies(); err == nil {
+			q := strings.ToLower(strings.TrimSpace(companyName))
+			if q != "" {
+				if id, err := strconv.ParseInt(q, 10, 64); err == nil && id > 0 {
+					add(id)
+					return out
+				}
+				for _, c := range companies {
+					if strings.EqualFold(c.Name, q) {
+						add(c.ID)
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+			haystack := strings.ToLower(text)
+			// Match explicit company_id=<N> in description/goal before falling back to parent_ref.
+			if idx := strings.Index(haystack, "company_id="); idx >= 0 {
+				rest := haystack[idx+len("company_id="):]
+				end := 0
+				for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+					end++
+				}
+				if end > 0 {
+					if id, err := strconv.ParseInt(rest[:end], 10, 64); err == nil && id > 0 {
+						add(id)
+						return out
+					}
+				}
+			}
+			for _, c := range companies {
+				matched := false
+				for _, r := range c.Scope {
+					for _, tok := range []string{r.Domain, r.Value, r.Raw} {
+						tok = strings.ToLower(strings.TrimSpace(tok))
+						if len(tok) >= 3 && strings.Contains(haystack, tok) {
+							matched = true
+							break
+						}
+					}
+					if matched {
+						break
+					}
+				}
+				if !matched && len(c.Name) >= 3 && strings.Contains(haystack, strings.ToLower(c.Name)) {
+					matched = true
+				}
+				if matched {
+					add(c.ID)
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	// Only inherit parent_ref's company when the new task's own description/goal didn't name a target company.
 	if parentRef != "" {
 		if pt, ok := s.m.Task(parentRef); ok {
 			for _, id := range pt.CompanyIDs {
 				add(id)
 			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	cs := s.companyStore()
-	if cs == nil {
-		return nil
-	}
-	companies, err := cs.ListCompanies()
-	if err != nil {
-		return nil
-	}
-	q := strings.ToLower(strings.TrimSpace(companyName))
-	if q != "" {
-		if id, err := strconv.ParseInt(q, 10, 64); err == nil && id > 0 {
-			add(id)
-			return out
-		}
-		for _, c := range companies {
-			if strings.EqualFold(c.Name, q) {
-				add(c.ID)
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	haystack := strings.ToLower(text)
-	for _, c := range companies {
-		matched := false
-		for _, r := range c.Scope {
-			for _, tok := range []string{r.Domain, r.Value, r.Raw} {
-				tok = strings.ToLower(strings.TrimSpace(tok))
-				if len(tok) >= 3 && strings.Contains(haystack, tok) {
-					matched = true
-					break
-				}
-			}
-			if matched {
-				break
-			}
-		}
-		if !matched && len(c.Name) >= 3 && strings.Contains(haystack, strings.ToLower(c.Name)) {
-			matched = true
-		}
-		if matched {
-			add(c.ID)
 		}
 	}
 	return out
