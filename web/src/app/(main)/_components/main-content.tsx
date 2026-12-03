@@ -18,6 +18,7 @@ import { AccountSwitcher } from "./sidebar/account-switcher";
 import { LayoutControls } from "./sidebar/layout-controls";
 import { SearchDialog } from "./sidebar/search-dialog";
 import { ThemeSwitcher } from "./sidebar/theme-switcher";
+import { LiveTasksGuide } from "./live-tasks-guide";
 
 // Task detail pages stay as-is: they bring their own header/Tabs and padding, so no extra global header or padding is stacked here.
 function isFullBleed(pathname: string) {
@@ -109,6 +110,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             <SearchDialog />
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <LiveTasksGuide />
             {version && (
               <span className="hidden rounded-full border border-primary/15 bg-primary/8 px-2.5 py-0.5 font-medium text-primary text-xs tabular-nums sm:inline-flex">
                 {t("Version · {version}", { version })}
