@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
-import { ActivityIcon, ArrowRightIcon, CircleDotIcon, PauseCircleIcon, SparklesIcon, StopCircleIcon, XIcon } from "lucide-react";
+import { ActivityIcon, ArrowRightIcon, CircleDotIcon, PauseCircleIcon, SparklesIcon, StopCircleIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,11 +58,18 @@ export function LiveTasksGuide() {
   const pathname = usePathname();
   const isDashboard = pathname.replace(/\/+$/, "") === "/dashboard";
 
+  const pillRef = React.useRef<HTMLButtonElement | null>(null);
+  const [mounted, setMounted] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [loaded, setLoaded] = React.useState(false);
   const [spotlightOpen, setSpotlightOpen] = React.useState(false);
   const [spotlightReason, setSpotlightReason] = React.useState<"first" | "new-task">("first");
+  const [pillRect, setPillRect] = React.useState<{ top: number; left: number; width: number; height: number; right: number; bottom: number } | null>(null);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -92,7 +100,6 @@ export function LiveTasksGuide() {
     };
   }, []);
 
-  // Show the blurred spotlight guide only on /dashboard on first visit or when a new task appears.
   const newestTask = React.useMemo(() => {
     if (tasks.length === 0) return null;
     return [...tasks].sort((a, b) => Number(b.id) - Number(a.id))[0] ?? null;
@@ -116,6 +123,26 @@ export function LiveTasksGuide() {
     }
   }, [loaded, isDashboard, newestTask]);
 
+  React.useEffect(() => {
+    if (!spotlightOpen || !isDashboard) {
+      setPillRect(null);
+      return;
+    }
+    const measure = () => {
+      const el = pillRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      setPillRect({ top: r.top, left: r.left, width: r.width, height: r.height, right: r.right, bottom: r.bottom });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [spotlightOpen, isDashboard, tasks.length]);
+
   const dismissSpotlight = React.useCallback(() => {
     setLocalStorageValue(GUIDE_SEEN_KEY, "1");
     if (newestTask) {
@@ -134,229 +161,232 @@ export function LiveTasksGuide() {
   const hasLive = live.length > 0;
   const hasStopped = !hasLive && stopped.length > 0;
 
+  const pillClasses = cn(
+    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
+    hasLive
+      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
+      : hasStopped
+        ? "border-amber-500/35 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
+        : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
+  );
+
+  const pillContent = (
+    <>
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          hasLive
+            ? "animate-pulse bg-emerald-500"
+            : hasStopped
+              ? "bg-amber-500"
+              : "bg-muted-foreground/60",
+        )}
+      />
+      {hasLive
+        ? `${live.length} Live`
+        : hasStopped
+          ? `${stopped.length} Stopped`
+          : "Idle"}
+    </>
+  );
+
   return (
     <>
-      {spotlightOpen && isDashboard && (
-        <div
-          className="fixed inset-0 z-40 bg-black/55 backdrop-blur-sm transition-opacity"
-          onClick={dismissSpotlight}
-        />
-      )}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            ref={pillRef}
+            type="button"
+            title="Operator Operations Guide — click to view live or stopped tasks"
+            onClick={() => {
+              if (spotlightOpen) dismissSpotlight();
+            }}
+            className={pillClasses}
+          >
+            {pillContent}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-80 p-3">
+          <div className="space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs font-semibold">
+                  {hasLive ? (
+                    <ActivityIcon className="size-3.5 text-emerald-500" />
+                  ) : hasStopped ? (
+                    <PauseCircleIcon className="size-3.5 text-amber-500" />
+                  ) : (
+                    <StopCircleIcon className="text-muted-foreground size-3.5" />
+                  )}
+                  Operator Operations Guide
+                </p>
+                <p className="text-muted-foreground mt-0.5 text-[11px]">
+                  {hasLive
+                    ? `${live.length} task(s) actively running. Click any task below to inspect live progress.`
+                    : hasStopped
+                      ? `No live tasks. ${stopped.length} task(s) paused or stopped. Click to resume or inspect.`
+                      : "No active tasks running right now."}
+                </p>
+              </div>
+            </div>
 
-      <div className={cn("relative", spotlightOpen && isDashboard && "z-50")}>
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
+            {ordered.length > 0 && (
+              <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+                {ordered.map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
+                    }}
+                    className="bg-muted/30 hover:bg-muted flex w-full flex-col gap-1 rounded-md border p-2 text-left transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-medium">
+                        #{task.id} · {task.name?.trim() || task.description || "Untitled task"}
+                      </span>
+                      {taskStatusBadge(task)}
+                    </div>
+                    <div className="text-muted-foreground flex items-center justify-between text-[10px]">
+                      <span>
+                        Goals: {task.goals_met ?? 0}/{task.goals_total ?? 0}
+                        {typeof task.in_flight === "number" && task.in_flight > 0
+                          ? ` · ${task.in_flight} worker(s) active`
+                          : ""}
+                      </span>
+                      <span className="text-primary inline-flex items-center gap-0.5 font-medium">
+                        Open <ArrowRightIcon className="size-2.5" />
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between border-t pt-2">
+              <span className="text-muted-foreground flex items-center gap-1 text-[10px]">
+                <CircleDotIcon className="size-3" /> Updates every 6s
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-xs"
+                onClick={() => {
+                  setOpen(false);
+                  router.push("/function/tasks");
+                }}
+              >
+                All Tasks
+                <ArrowRightIcon className="ml-1 size-3" />
+              </Button>
+            </div>
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      {mounted &&
+        spotlightOpen &&
+        isDashboard &&
+        pillRect &&
+        createPortal(
+          <div className="fixed inset-0 z-[90]">
+            {/* Full-screen blur backdrop covering the entire viewport */}
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-md transition-opacity"
+              onClick={dismissSpotlight}
+            />
+
+            {/* Unblurred, highlighted Live/Stopped pill at its exact screen position */}
             <button
               type="button"
-              title="Operator Operations Guide — click to view live or stopped tasks"
               onClick={() => {
-                if (spotlightOpen) dismissSpotlight();
+                dismissSpotlight();
+                setOpen(true);
+              }}
+              style={{
+                top: pillRect.top,
+                left: pillRect.left,
+                width: pillRect.width,
+                height: pillRect.height,
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
-                hasLive
-                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
-                  : hasStopped
-                    ? "border-amber-500/35 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
-                    : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
-                spotlightOpen && isDashboard && "ring-primary ring-2 ring-offset-2 ring-offset-background shadow-lg",
+                pillClasses,
+                "bg-card fixed z-[100] justify-center shadow-xl ring-2 ring-primary ring-offset-2 ring-offset-background",
               )}
             >
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  hasLive
-                    ? "animate-pulse bg-emerald-500"
-                    : hasStopped
-                      ? "bg-amber-500"
-                      : "bg-muted-foreground/60",
-                )}
-              />
-              {hasLive
-                ? `${live.length} Live`
-                : hasStopped
-                  ? `${stopped.length} Stopped`
-                  : "Idle"}
+              {pillContent}
             </button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 p-3">
-            <div className="space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="flex items-center gap-1.5 text-xs font-semibold">
-                    {hasLive ? (
-                      <ActivityIcon className="size-3.5 text-emerald-500" />
-                    ) : hasStopped ? (
-                      <PauseCircleIcon className="size-3.5 text-amber-500" />
-                    ) : (
-                      <StopCircleIcon className="text-muted-foreground size-3.5" />
-                    )}
-                    Operator Operations Guide
-                  </p>
-                  <p className="text-muted-foreground mt-0.5 text-[11px]">
-                    {hasLive
-                      ? `${live.length} task(s) actively running. Click any task below to inspect live progress.`
-                      : hasStopped
-                        ? `No live tasks. ${stopped.length} task(s) paused or stopped. Click to resume or inspect.`
-                        : "No active tasks running right now."}
-                  </p>
-                </div>
+
+            {/* Single professional pointing tooltip directly below the pill */}
+            <div
+              style={{
+                top: pillRect.bottom + 12,
+                right: Math.max(16, window.innerWidth - pillRect.right),
+              }}
+              className="bg-popover text-popover-foreground border-border fixed z-[100] w-80 rounded-xl border p-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                style={{ right: Math.max(12, pillRect.width / 2 - 6) }}
+                className="bg-popover border-border absolute -top-1.5 size-3 rotate-45 border-l border-t"
+              />
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <SparklesIcon className="text-primary size-4 shrink-0" />
+                <span>{spotlightReason === "new-task" ? "New Task Active" : "Operations Status Guide"}</span>
               </div>
+              <p className="text-muted-foreground mt-1.5 text-xs leading-relaxed">
+                {spotlightReason === "new-task" && newestTask
+                  ? `Task #${newestTask.id} (${newestTask.name?.trim() || newestTask.description}) is ${isLiveTask(newestTask) ? "running live" : newestTask.status}. Watch this pill to see if tasks are Live or Stopped, and click any task to jump straight in.`
+                  : "This pill shows whether background tasks are Live, Stopped, or Idle. Click it anytime to view progress or jump directly to a task."}
+              </p>
 
               {ordered.length > 0 && (
-                <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
-                  {ordered.map((task) => (
+                <div className="mt-3 max-h-40 space-y-1.5 overflow-y-auto">
+                  {ordered.slice(0, 3).map((task) => (
                     <button
                       key={task.id}
                       type="button"
                       onClick={() => {
-                        setOpen(false);
+                        dismissSpotlight();
                         router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
                       }}
-                      className="bg-muted/30 hover:bg-muted flex w-full flex-col gap-1 rounded-md border p-2 text-left transition-colors"
+                      className="bg-muted/40 hover:bg-muted flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-medium">
-                          #{task.id} · {task.name?.trim() || task.description || "Untitled task"}
-                        </span>
+                      <span className="truncate text-xs font-medium">
+                        #{task.id} · {task.name?.trim() || task.description || "Untitled"}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {taskStatusBadge(task)}
-                      </div>
-                      <div className="text-muted-foreground flex items-center justify-between text-[10px]">
-                        <span>
-                          Goals: {task.goals_met ?? 0}/{task.goals_total ?? 0}
-                          {typeof task.in_flight === "number" && task.in_flight > 0
-                            ? ` · ${task.in_flight} worker(s) active`
-                            : ""}
-                        </span>
-                        <span className="text-primary inline-flex items-center gap-0.5 font-medium">
-                          Open <ArrowRightIcon className="size-2.5" />
-                        </span>
+                        <ArrowRightIcon className="text-muted-foreground size-3" />
                       </div>
                     </button>
                   ))}
                 </div>
               )}
 
-              <div className="flex items-center justify-between border-t pt-2">
-                <span className="text-muted-foreground flex items-center gap-1 text-[10px]">
-                  <CircleDotIcon className="size-3" /> Updates every 6s
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-xs"
-                  onClick={() => {
-                    setOpen(false);
-                    router.push("/function/tasks");
-                  }}
-                >
-                  All Tasks
-                  <ArrowRightIcon className="ml-1 size-3" />
-                </Button>
-              </div>
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        {/* Pointing tooltip anchored to the Live/Stopped pill on /dashboard */}
-        {spotlightOpen && isDashboard && (
-          <div className="bg-popover text-popover-foreground border-primary/40 absolute right-0 top-full z-50 mt-2.5 w-72 rounded-lg border p-3 shadow-2xl">
-            <div className="bg-popover border-primary/40 absolute -top-1.5 right-5 size-3 rotate-45 border-l border-t" />
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <SparklesIcon className="text-primary size-3.5 shrink-0" />
-                <span>{spotlightReason === "new-task" ? "New Task Detected" : "Live Operations Pill"}</span>
-              </div>
-              <button
-                type="button"
-                onClick={dismissSpotlight}
-                aria-label="Dismiss guide"
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <XIcon className="size-3.5" />
-              </button>
-            </div>
-            <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
-              {spotlightReason === "new-task" && newestTask
-                ? `Task #${newestTask.id} (${newestTask.name?.trim() || newestTask.description}) is ${isLiveTask(newestTask) ? "running live" : newestTask.status}. Watch this pill anytime to see if tasks are Live or Stopped, and click to jump straight in.`
-                : "Watch this pill to see at a glance whether tasks are Live, Stopped, or Idle. Click it anytime to view and jump directly to any task."}
-            </p>
-            <div className="mt-2.5 flex items-center justify-end gap-1.5">
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={dismissSpotlight}>
-                Got it
-              </Button>
-              {newestTask && (
-                <Button
-                  size="sm"
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => {
-                    dismissSpotlight();
-                    router.push(`/function/tasks/detail?id=${encodeURIComponent(newestTask.id)}`);
-                  }}
-                >
-                  Open #{newestTask.id}
-                  <ArrowRightIcon className="ml-1 size-3" />
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Mid-screen task spotlight card (only on /dashboard while blurred) */}
-      {spotlightOpen && isDashboard && ordered.length > 0 && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="bg-card text-card-foreground border-primary/30 pointer-events-auto w-full max-w-md rounded-xl border p-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                {hasLive ? (
-                  <ActivityIcon className="size-4 text-emerald-500" />
-                ) : (
-                  <PauseCircleIcon className="size-4 text-amber-500" />
+              <div className="mt-3 flex items-center justify-end gap-2 border-t pt-2.5">
+                {newestTask && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      dismissSpotlight();
+                      router.push(`/function/tasks/detail?id=${encodeURIComponent(newestTask.id)}`);
+                    }}
+                  >
+                    Open #{newestTask.id}
+                  </Button>
                 )}
-                <span>{hasLive ? "Live & Active Tasks" : "Recent Tasks"}</span>
+                <Button size="sm" className="h-7 px-4 text-xs" onClick={dismissSpotlight}>
+                  OK
+                </Button>
               </div>
-              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={dismissSpotlight}>
-                Dismiss
-              </Button>
             </div>
-            <div className="max-h-60 space-y-1.5 overflow-y-auto">
-              {ordered.slice(0, 4).map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  onClick={() => {
-                    dismissSpotlight();
-                    router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
-                  }}
-                  className="bg-muted/40 hover:bg-muted flex w-full flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium">
-                      #{task.id} · {task.name?.trim() || task.description || "Untitled task"}
-                    </span>
-                    {taskStatusBadge(task)}
-                  </div>
-                  <div className="text-muted-foreground flex items-center justify-between text-[11px]">
-                    <span>
-                      Goals: {task.goals_met ?? 0}/{task.goals_total ?? 0}
-                      {typeof task.in_flight === "number" && task.in_flight > 0
-                        ? ` · ${task.in_flight} worker(s) active`
-                        : ""}
-                    </span>
-                    <span className="text-primary inline-flex items-center gap-0.5 font-medium">
-                      Navigate <ArrowRightIcon className="size-3" />
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }
