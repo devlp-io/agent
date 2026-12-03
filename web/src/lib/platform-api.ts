@@ -225,5 +225,32 @@ export const platformApi = {
   adminRevokeDevice: (id: number) => http<{ ok: boolean }>(`/admin/devices/${id}/revoke`, { method: "POST" }),
   adminDeleteDevice: (id: number) => http<{ ok: boolean }>(`/admin/devices/${id}`, { method: "DELETE" }),
   adminAuditLogs: () => http<{ logs: AuditLog[] }>("/admin/audit-logs"),
+  systemToolkitStatus: () => http<ToolkitReport>("/system/toolkit"),
+  systemToolkitInstall: (body: { tools?: string[]; sudo_password?: string }) =>
+    http<{ report: ToolkitReport; logs: string[] }>("/system/toolkit/install", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
+
+export interface ToolkitItemStatus {
+  binary: string;
+  category: string;
+  description: string;
+  installed: boolean;
+  resolved_path?: string;
+  apt_pkg?: string;
+  brew_pkg?: string;
+  go_pkg?: string;
+  pip_pkg?: string;
+}
+
+export interface ToolkitReport {
+  total: number;
+  installed_count: number;
+  missing_count: number;
+  installed: string[];
+  missing: string[];
+  items: ToolkitItemStatus[];
+}
 

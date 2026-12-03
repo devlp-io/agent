@@ -61,6 +61,36 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/devices/{id}/revoke", s.adminRevokeDevice)
 	mux.HandleFunc("DELETE /api/admin/devices/{id}", s.adminDeleteDevice)
 	mux.HandleFunc("GET /api/admin/audit-logs", s.adminAuditLogs)
+
+	// Red-Team Toolkit status & installation
+	mux.HandleFunc("GET /api/system/toolkit", s.systemToolkitStatus)
+	mux.HandleFunc("POST /api/system/toolkit/install", s.systemToolkitInstall)
+}
+
+func (s *Server) systemToolkitStatus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireActiveUser(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, ToolkitStatusReport())
+}
+
+func (s *Server) systemToolkitInstall(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var req struct {
+		Tools        []string `json:"tools"`
+		SudoPassword string   `json:"sudo_password"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	report, logs := EnsureToolkitWithSudo(req.Tools, req.SudoPassword)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"report": report,
+		"logs":   logs,
+	})
 }
 
 func (s *Server) platformAuthSync(w http.ResponseWriter, r *http.Request) {

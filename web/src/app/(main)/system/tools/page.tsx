@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { PlayIcon, PlusIcon, RotateCcwIcon, SaveIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { DownloadIcon, KeyRoundIcon, PlayIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, SaveIcon, SearchIcon, ShieldCheckIcon, TerminalIcon, Trash2Icon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { platformApi, type ToolkitItemStatus, type ToolkitReport } from "@/lib/platform-api";
 import type { Agent, Tool } from "@/lib/types";
 
 // Traffic tools are host tools gated by the global traffic capture switch: bindable, but
@@ -380,15 +381,59 @@ export default function ToolsPage() {
   const [captureOn, setCaptureOn] = React.useState(false);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
   const [customEdit, setCustomEdit] = React.useState<Tool | "new" | null>(null);
+  const [toolkitReport, setToolkitReport] = React.useState<ToolkitReport | null>(null);
+  const [toolkitLoading, setToolkitLoading] = React.useState(false);
+  const [sudoPassword, setSudoPassword] = React.useState("");
+  const [installingMap, setInstallingMap] = React.useState<Record<string, boolean>>({});
+  const [installLogs, setInstallLogs] = React.useState<string[]>([]);
 
   const reload = React.useCallback(() => {
     api.tools().then(setTools).catch(() => setTools([]));
   }, []);
+  const loadToolkit = React.useCallback(async () => {
+    setToolkitLoading(true);
+    try {
+      const report = await platformApi.systemToolkitStatus();
+      setToolkitReport(report);
+    } catch {
+      setToolkitReport(null);
+    } finally {
+      setToolkitLoading(false);
+    }
+  }, []);
   React.useEffect(() => {
     reload();
+    loadToolkit();
     api.agents().then(setAgents).catch(() => {});
     api.settings().then((s) => setCaptureOn(!!s.traffic_capture)).catch(() => {});
-  }, [reload]);
+  }, [reload, loadToolkit]);
+
+  async function handleInstallToolkit(binaries?: string[]) {
+    const key = binaries && binaries.length === 1 ? binaries[0] : "__all__";
+    setInstallingMap((m) => ({ ...m, [key]: true }));
+    try {
+      const res = await platformApi.systemToolkitInstall({
+        tools: binaries,
+        sudo_password: sudoPassword || undefined,
+      });
+      setToolkitReport(res.report);
+      setInstallLogs(res.logs ?? []);
+      if (binaries && binaries.length === 1) {
+        const item = res.report.items?.find((it) => it.binary === binaries[0]);
+        if (item?.installed) {
+          toast.success(`Installed ${binaries[0]}`);
+        } else {
+          toast.error(`Failed to install ${binaries[0]} — check install logs`);
+        }
+      } else {
+        toast.success(`Toolkit check complete: ${res.report.installed_count}/${res.report.total} installed`);
+      }
+    } catch (e) {
+      toast.error(`Install failed: ${(e as Error).message}`);
+    } finally {
+      setInstallingMap((m) => ({ ...m, [key]: false }));
+    }
+  }
 
   const [query, setQuery] = React.useState("");
 
@@ -406,6 +451,21 @@ export default function ToolsPage() {
   const customTools = tools.filter((t) => !t.system && matchTool(t));
   const allSystemCount = tools.filter((t) => t.system).length;
   const allCustomCount = tools.filter((t) => !t.system).length;
+  const filteredToolkitItems: ToolkitItemStatus[] = React.useMemo(() => {
+    const items = toolkitReport?.items ?? [];
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (it) =>
+        it.binary.toLowerCase().includes(q) ||
+        it.category.toLowerCase().includes(q) ||
+        it.description.toLowerCase().includes(q) ||
+        (it.apt_pkg ?? "").toLowerCase().includes(q) ||
+        (it.go_pkg ?? "").toLowerCase().includes(q) ||
+        (it.pip_pkg ?? "").toLowerCase().includes(q),
+    );
+  }, [toolkitReport, query]);
+  const anyInstalling = Object.values(installingMap).some(Boolean);
   // clicking a built-in tool opens the binding drawer; a custom tool opens its full editor.
   const openTool = (t: Tool) => (t.system ? setSelectedKey(t.key) : setCustomEdit(t));
 
@@ -431,6 +491,15 @@ export default function ToolsPage() {
         <TabsList>
           <TabsTrigger value="system">{t("System tools")}</TabsTrigger>
           <TabsTrigger value="custom">{t("Custom tools")}</TabsTrigger>
+          <TabsTrigger value="toolkit" className="gap-1.5">
+            <ShieldCheckIcon className="size-3.5" />
+            Red-Team Toolkit
+            {toolkitReport && (
+              <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[10px]">
+                {toolkitReport.installed_count}/{toolkitReport.total}
+              </Badge>
+            )}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="system">
@@ -497,6 +566,155 @@ export default function ToolsPage() {
                   {customTools.map((t) => (
                     <ToolGridCard key={t.key} tool={t} onClick={() => openTool(t)} />
                   ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="toolkit" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    Red-Team &amp; Pentest Toolkit
+                    {toolkitReport && (
+                      <Badge variant={toolkitReport.missing_count === 0 ? "default" : "secondary"}>
+                        {toolkitReport.installed_count} installed · {toolkitReport.missing_count} missing
+                      </Badge>
+                    )}
+                  </CardTitle>
+                  <CardDescription>
+                    System binaries, Metasploit, AD/pivoting, reverse-engineering, and wordlists available to agents (including the toolkiter agent).
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={loadToolkit}
+                    disabled={toolkitLoading || anyInstalling}
+                  >
+                    <RefreshCwIcon className={toolkitLoading ? "size-3.5 animate-spin" : "size-3.5"} />
+                    Refresh
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => handleInstallToolkit()}
+                    disabled={anyInstalling || !toolkitReport || toolkitReport.missing_count === 0}
+                  >
+                    <DownloadIcon className="size-3.5" />
+                    {installingMap["__all__"] ? "Installing Missing…" : "Install All Missing"}
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="bg-muted/30 flex flex-wrap items-center gap-3 rounded-lg border p-3">
+                <div className="flex items-center gap-2 text-xs font-medium">
+                  <KeyRoundIcon className="text-muted-foreground size-4 shrink-0" />
+                  <span>WSL / Sudo Password</span>
+                </div>
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  className="h-8 max-w-xs text-sm"
+                  placeholder="Optional: for apt-get / Metasploit installs (in-memory only)"
+                  value={sudoPassword}
+                  onChange={(e) => setSudoPassword(e.target.value)}
+                />
+                <span className="text-muted-foreground text-xs">
+                  Used once per install request via <code className="font-mono">sudo -S</code>; never saved to disk or logs.
+                </span>
+              </div>
+
+              {installLogs.length > 0 && (
+                <div className="rounded-lg border bg-zinc-950 p-3 text-xs text-zinc-200">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 font-medium text-zinc-100">
+                      <TerminalIcon className="size-3.5" />
+                      Install Output
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-xs text-zinc-400 hover:text-zinc-100"
+                      onClick={() => setInstallLogs([])}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                  <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+                    {installLogs.join("\n")}
+                  </pre>
+                </div>
+              )}
+
+              {toolkitLoading && !toolkitReport ? (
+                <p className="text-muted-foreground py-8 text-center text-sm">
+                  Scanning system toolkit…
+                </p>
+              ) : filteredToolkitItems.length === 0 ? (
+                <p className="text-muted-foreground py-8 text-center text-sm">
+                  {query.trim() ? "No matching toolkit tools." : "Unable to load toolkit status."}
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {filteredToolkitItems.map((item) => {
+                    const isInstalling = !!installingMap[item.binary] || !!installingMap["__all__"];
+                    const sources = [
+                      item.apt_pkg ? `apt:${item.apt_pkg}` : null,
+                      item.go_pkg ? "go" : null,
+                      item.pip_pkg ? `pip:${item.pip_pkg}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <div
+                        key={item.binary}
+                        className="bg-card flex flex-col gap-2 rounded-lg border p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-sm font-medium">{item.binary}</span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                              {item.category}
+                            </Badge>
+                            {item.installed ? (
+                              <Badge className="bg-emerald-600/15 text-emerald-500 hover:bg-emerald-600/20 px-1.5 py-0 text-[10px]">
+                                Installed
+                              </Badge>
+                            ) : (
+                              <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">
+                                Missing
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-muted-foreground line-clamp-2 min-h-8 text-xs">
+                          {item.description}
+                        </p>
+                        <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+                          <span className="text-muted-foreground truncate font-mono text-[10px]">
+                            {item.installed ? item.resolved_path || "on PATH" : sources || "manual"}
+                          </span>
+                          {!item.installed && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-7 shrink-0 px-2.5 text-xs"
+                              disabled={isInstalling}
+                              onClick={() => handleInstallToolkit([item.binary])}
+                            >
+                              <DownloadIcon className="size-3" />
+                              {installingMap[item.binary] ? "Installing…" : "Install"}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
