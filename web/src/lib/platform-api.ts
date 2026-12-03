@@ -238,11 +238,8 @@ export interface ToolkitItemStatus {
   category: string;
   description: string;
   installed: boolean;
+  source: string;
   resolved_path?: string;
-  apt_pkg?: string;
-  brew_pkg?: string;
-  go_pkg?: string;
-  pip_pkg?: string;
 }
 
 export interface ToolkitReport {

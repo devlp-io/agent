@@ -22,15 +22,17 @@ type ToolkitItem struct {
 	BrewPkg     string `json:"brew_pkg,omitempty"`
 	GoPkg       string `json:"go_pkg,omitempty"`
 	PipPkg      string `json:"pip_pkg,omitempty"`
+	Script      string `json:"script,omitempty"`
 }
 
 // ToolkitItemStatus describes live availability of one ToolkitItem on the host.
 type ToolkitItemStatus struct {
-	Binary      string `json:"binary"`
-	Category    string `json:"category"`
-	Description string `json:"description"`
-	Installed   bool   `json:"installed"`
-	Source      string `json:"source"`
+	Binary       string `json:"binary"`
+	Category     string `json:"category"`
+	Description  string `json:"description"`
+	Installed    bool   `json:"installed"`
+	Source       string `json:"source"`
+	ResolvedPath string `json:"resolved_path,omitempty"`
 }
 
 // DefaultToolkit is the curated red-team, pentesting, and wordlist toolkit.
@@ -44,11 +46,11 @@ var DefaultToolkit = []ToolkitItem{
 	// Network & service scanning
 	{Binary: "nmap", Category: "Network", Description: "Port, service, and NSE vulnerability scanner", AptPkg: "nmap", BrewPkg: "nmap"},
 	{Binary: "masscan", Category: "Network", Description: "High-speed asynchronous TCP port scanner", AptPkg: "masscan", BrewPkg: "masscan"},
-	{Binary: "naabu", Category: "Network", Description: "Fast port scanner integrated with ProjectDiscovery", GoPkg: "github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"},
+	{Binary: "naabu", Category: "Network", Description: "Fast port scanner integrated with ProjectDiscovery", GoPkg: "github.com/projectdiscovery/naabu/v2/cmd/naabu@latest", Script: `mkdir -p "$HOME/.local/bin" && ARCH=$(uname -m) && ([ "$ARCH" = "aarch64" ] && PARCH="arm64" || PARCH="amd64") && VER=$(curl -fsSL https://api.github.com/repos/projectdiscovery/naabu/releases/latest | grep -oE '"tag_name":[[:space:]]*"v[^"]+"' | head -1 | cut -d'"' -f4 | sed 's/^v//') && curl -fsSL "https://github.com/projectdiscovery/naabu/releases/download/v${VER}/naabu_${VER}_linux_${PARCH}.zip" -o /tmp/naabu.zip && unzip -oq /tmp/naabu.zip naabu -d "$HOME/.local/bin" && chmod +x "$HOME/.local/bin/naabu" && rm -f /tmp/naabu.zip`},
 	{Binary: "sslscan", Category: "Network", Description: "TLS/SSL cipher and certificate auditor", AptPkg: "sslscan", BrewPkg: "sslscan"},
 	{Binary: "tcpdump", Category: "Network", Description: "Packet capture & network traffic analyzer", AptPkg: "tcpdump", BrewPkg: "tcpdump"},
 	{Binary: "smbclient", Category: "Network", Description: "SMB/CIFS share enumeration & access client", AptPkg: "smbclient"},
-	{Binary: "enum4linux", Category: "Network", Description: "Windows/Samba RPC & SMB enumeration", AptPkg: "enum4linux"},
+	{Binary: "enum4linux", Category: "Network", Description: "Windows/Samba RPC & SMB enumeration", AptPkg: "enum4linux", Script: `mkdir -p "$HOME/.local/bin" && curl -fsSL https://raw.githubusercontent.com/CiscoCXSecurity/enum4linux/master/enum4linux.pl -o "$HOME/.local/bin/enum4linux" && chmod +x "$HOME/.local/bin/enum4linux"`},
 	// Web & API discovery / crawling / WAF / fingerprinting
 	{Binary: "whatweb", Category: "Web Recon", Description: "Web technology & CMS fingerprinter", AptPkg: "whatweb"},
 	{Binary: "wafw00f", Category: "Web Recon", Description: "Web Application Firewall detector", AptPkg: "wafw00f"},
@@ -62,18 +64,18 @@ var DefaultToolkit = []ToolkitItem{
 	// Fuzzing, vulnerability scanning & exploitation
 	{Binary: "ffuf", Category: "Fuzzing", Description: "Fast web fuzzer for paths, vhosts, and params", AptPkg: "ffuf", BrewPkg: "ffuf", GoPkg: "github.com/ffuf/ffuf/v2@latest"},
 	{Binary: "gobuster", Category: "Fuzzing", Description: "Directory, DNS, and vhost brute-forcer", AptPkg: "gobuster", BrewPkg: "gobuster", GoPkg: "github.com/OJ/gobuster/v3@latest"},
-	{Binary: "feroxbuster", Category: "Fuzzing", Description: "Recursive content & directory discovery", AptPkg: "feroxbuster", BrewPkg: "feroxbuster"},
+	{Binary: "feroxbuster", Category: "Fuzzing", Description: "Recursive content & directory discovery", AptPkg: "feroxbuster", BrewPkg: "feroxbuster", Script: `mkdir -p "$HOME/.local/bin" && ARCH=$(uname -m) && ([ "$ARCH" = "aarch64" ] && URL="https://github.com/epi052/feroxbuster/releases/latest/download/aarch64-linux-feroxbuster.tar.gz" || URL="https://github.com/epi052/feroxbuster/releases/latest/download/x86_64-linux-feroxbuster.tar.gz") && curl -fsSL "$URL" | tar -xz -C "$HOME/.local/bin" feroxbuster && chmod +x "$HOME/.local/bin/feroxbuster"`},
 	{Binary: "nikto", Category: "Web Vuln", Description: "Web server misconfiguration & dangerous file scanner", AptPkg: "nikto", BrewPkg: "nikto"},
 	{Binary: "nuclei", Category: "Web Vuln", Description: "Template-based CVE & misconfiguration scanner", BrewPkg: "nuclei", GoPkg: "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"},
 	{Binary: "sqlmap", Category: "Exploitation", Description: "Automated SQL injection detection & exploitation", AptPkg: "sqlmap", BrewPkg: "sqlmap"},
-	{Binary: "commix", Category: "Exploitation", Description: "Automated OS command injection exploiter", AptPkg: "commix"},
+	{Binary: "commix", Category: "Exploitation", Description: "Automated OS command injection exploiter", AptPkg: "commix", Script: `mkdir -p "$HOME/.local/share" "$HOME/.local/bin" && (git -C "$HOME/.local/share/commix" pull -q || git clone --depth 1 https://github.com/commixproject/commix.git "$HOME/.local/share/commix") && printf '#!/usr/bin/env sh\nexec python3 "%s/.local/share/commix/commix.py" "$@"\n' "$HOME" > "$HOME/.local/bin/commix" && chmod +x "$HOME/.local/bin/commix"`},
 	{Binary: "dalfox", Category: "Exploitation", Description: "XSS parameter analyzer & payload scanner", GoPkg: "github.com/hahwul/dalfox/v2@latest"},
 	{Binary: "interactsh-client", Category: "Exploitation", Description: "OOB interaction client for SSRF, XXE & blind RCE", GoPkg: "github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest"},
 	{Binary: "msfconsole", Category: "Exploitation", Description: "Metasploit Framework console & exploit modules", AptPkg: "metasploit-framework", BrewPkg: "metasploit"},
 	// Red Team / AD / Pivoting / Reverse Engineering
-	{Binary: "impacket-secretsdump", Category: "Red Team / AD", Description: "Impacket AD, SMB, Kerberos & credential suite", AptPkg: "impacket-scripts", PipPkg: "impacket"},
-	{Binary: "nxc", Category: "Red Team / AD", Description: "NetExec (CrackMapExec) AD & service exploitation", PipPkg: "netexec"},
-	{Binary: "responder", Category: "Red Team / AD", Description: "LLMNR/NBT-NS/MDNS poisoner & relay capture", AptPkg: "responder"},
+	{Binary: "impacket-secretsdump", Category: "Red Team / AD", Description: "Impacket AD, SMB, Kerberos & credential suite", AptPkg: "impacket-scripts", PipPkg: "impacket", Script: `if command -v secretsdump.py >/dev/null 2>&1; then mkdir -p "$HOME/.local/bin" && ln -sf "$(command -v secretsdump.py)" "$HOME/.local/bin/impacket-secretsdump"; fi`},
+	{Binary: "nxc", Category: "Red Team / AD", Description: "NetExec (CrackMapExec) AD & service exploitation", PipPkg: "git+https://github.com/Pennyw0rth/NetExec"},
+	{Binary: "responder", Category: "Red Team / AD", Description: "LLMNR/NBT-NS/MDNS poisoner & relay capture", AptPkg: "responder", Script: `mkdir -p "$HOME/.local/share" "$HOME/.local/bin" && (git -C "$HOME/.local/share/responder" pull -q || git clone --depth 1 https://github.com/lgandx/Responder.git "$HOME/.local/share/responder") && printf '#!/usr/bin/env sh\nexec python3 "%s/.local/share/responder/Responder.py" "$@"\n' "$HOME" > "$HOME/.local/bin/responder" && chmod +x "$HOME/.local/bin/responder"`},
 	{Binary: "chisel", Category: "Pivoting", Description: "Fast TCP/UDP tunnel & SOCKS proxy over HTTP", GoPkg: "github.com/jpillora/chisel@latest"},
 	{Binary: "socat", Category: "Pivoting", Description: "Bidirectional socket relay & port forwarder", AptPkg: "socat", BrewPkg: "socat"},
 	{Binary: "r2", Category: "Reverse Eng", Description: "Radare2 binary disassembly & analysis", AptPkg: "radare2", BrewPkg: "radare2"},
@@ -84,8 +86,8 @@ var DefaultToolkit = []ToolkitItem{
 	{Binary: "john", Category: "Credentials", Description: "John the Ripper password hash cracker", AptPkg: "john", BrewPkg: "john-jumbo"},
 	{Binary: "hashcat", Category: "Credentials", Description: "GPU/CPU password recovery & hash cracker", AptPkg: "hashcat", BrewPkg: "hashcat"},
 	// Wordlists
-	{Binary: "seclists", Category: "Wordlists", Description: "SecLists discovery, fuzzing & password wordlists", Path: "/usr/share/seclists", AptPkg: "seclists", BrewPkg: "seclists"},
-	{Binary: "dirb-wordlists", Category: "Wordlists", Description: "Standard web path wordlists (/usr/share/wordlists/dirb)", Path: "/usr/share/wordlists/dirb/common.txt", AptPkg: "dirb"},
+	{Binary: "seclists", Category: "Wordlists", Description: "SecLists discovery, fuzzing & password wordlists", Path: "/usr/share/seclists", AptPkg: "seclists", BrewPkg: "seclists", Script: `mkdir -p "$HOME/wordlists" && (git -C "$HOME/wordlists/seclists" pull -q || git clone --depth 1 https://github.com/danielmiessler/SecLists.git "$HOME/wordlists/seclists")`},
+	{Binary: "dirb-wordlists", Category: "Wordlists", Description: "Standard web path wordlists (/usr/share/wordlists/dirb)", Path: "/usr/share/wordlists/dirb/common.txt", AptPkg: "dirb", Script: `mkdir -p "$HOME/wordlists/dirb" && curl -fsSL https://raw.githubusercontent.com/v0re/dirb/master/wordlists/common.txt -o "$HOME/wordlists/dirb/common.txt" && curl -fsSL https://raw.githubusercontent.com/v0re/dirb/master/wordlists/big.txt -o "$HOME/wordlists/dirb/big.txt" && curl -fsSL https://raw.githubusercontent.com/v0re/dirb/master/wordlists/small.txt -o "$HOME/wordlists/dirb/small.txt"`},
 }
 
 // prependUserToolDirs adds ~/go/bin, ~/.local/bin, and /opt/metasploit-framework/bin to PATH.
@@ -110,18 +112,41 @@ func prependUserToolDirs() {
 	}
 }
 
-func isToolItemInstalled(item ToolkitItem) bool {
+func resolveToolItemPath(item ToolkitItem) string {
 	if item.Path != "" {
 		if _, err := os.Stat(item.Path); err == nil {
-			return true
+			return item.Path
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		switch item.Binary {
+		case "seclists":
+			p := filepath.Join(home, "wordlists", "seclists")
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		case "dirb-wordlists":
+			p := filepath.Join(home, "wordlists", "dirb", "common.txt")
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
 		}
 	}
 	if item.Binary != "" {
-		if _, err := exec.LookPath(item.Binary); err == nil {
-			return true
+		if p, err := exec.LookPath(item.Binary); err == nil {
+			return p
+		}
+		if item.Binary == "impacket-secretsdump" {
+			if p, err := exec.LookPath("secretsdump.py"); err == nil {
+				return p
+			}
 		}
 	}
-	return false
+	return ""
+}
+
+func isToolItemInstalled(item ToolkitItem) bool {
+	return resolveToolItemPath(item) != ""
 }
 
 func isToolInstalled(binary string) bool {
@@ -138,6 +163,9 @@ func itemInstallSource(item ToolkitItem) string {
 	}
 	if item.PipPkg != "" {
 		srcs = append(srcs, "pip:"+item.PipPkg)
+	}
+	if item.Script != "" {
+		srcs = append(srcs, "script")
 	}
 	if item.BrewPkg != "" {
 		srcs = append(srcs, "brew:"+item.BrewPkg)
@@ -169,18 +197,20 @@ func ToolkitStatusReport() map[string]any {
 	var installed, missing []string
 	items := make([]ToolkitItemStatus, 0, len(DefaultToolkit))
 	for _, item := range DefaultToolkit {
-		ok := isToolItemInstalled(item)
+		resolved := resolveToolItemPath(item)
+		ok := resolved != ""
 		if ok {
 			installed = append(installed, item.Binary)
 		} else {
 			missing = append(missing, item.Binary)
 		}
 		items = append(items, ToolkitItemStatus{
-			Binary:      item.Binary,
-			Category:    item.Category,
-			Description: item.Description,
-			Installed:   ok,
-			Source:      itemInstallSource(item),
+			Binary:       item.Binary,
+			Category:     item.Category,
+			Description:  item.Description,
+			Installed:    ok,
+			Source:       itemInstallSource(item),
+			ResolvedPath: resolved,
 		})
 	}
 	return map[string]any{
@@ -257,24 +287,35 @@ func ensureToolkit(items []ToolkitItem, sudoPassword string) []string {
 	}
 
 	// 1. Apt-based Linux (root, sudo -n, or in-memory sudo -S password)
+	canApt := false
 	if _, err := exec.LookPath("apt-get"); err == nil {
 		var aptPkgs []string
 		wantMSF := false
+		wantPip := false
 		for _, m := range missing {
 			if m.Binary == "msfconsole" {
 				wantMSF = true
+			}
+			if m.PipPkg != "" {
+				wantPip = true
 			}
 			if m.AptPkg != "" {
 				aptPkgs = append(aptPkgs, m.AptPkg)
 			}
 		}
-		if len(aptPkgs) > 0 {
-			canApt := os.Geteuid() == 0 || sudoPassword != ""
-			if !canApt {
-				if _, err := exec.LookPath("sudo"); err == nil && exec.Command("sudo", "-n", "true").Run() == nil {
-					canApt = true
-				}
+		canApt = os.Geteuid() == 0 || sudoPassword != ""
+		if !canApt {
+			if _, err := exec.LookPath("sudo"); err == nil && exec.Command("sudo", "-n", "true").Run() == nil {
+				canApt = true
 			}
+		}
+		if wantPip && canApt {
+			if _, err := exec.LookPath("pipx"); err != nil {
+				_ = runAptCommand(sudoPassword, addLog, "apt-get", "update", "-qq")
+				_ = runAptCommand(sudoPassword, addLog, "apt-get", "install", "-y", "-qq", "python3-pip", "pipx")
+			}
+		}
+		if len(aptPkgs) > 0 {
 			if !canApt {
 				addLog("[toolkit] skipping apt install for [%s] (enter WSL sudo password in Tools UI or run scripts/bootstrap-toolkit.sh)", strings.Join(aptPkgs, " "))
 			} else {
@@ -337,6 +378,15 @@ func ensureToolkit(items []ToolkitItem, sudoPassword string) []string {
 			addLog("[toolkit] installing %s via pip install --user %s", m.Binary, m.PipPkg)
 			runToolkitInstall(addLog, pipBin, "install", "--user", "--break-system-packages", "-q", m.PipPkg)
 		}
+	}
+
+	// 5. Direct script fallbacks (GitHub releases / git clones / standalone scripts in ~/.local/bin & ~/wordlists)
+	for _, m := range missing {
+		if m.Script == "" || isToolItemInstalled(m) {
+			continue
+		}
+		addLog("[toolkit] installing %s via direct fallback script...", m.Binary)
+		runToolkitInstall(addLog, "bash", "-lc", m.Script)
 	}
 	return logs
 }

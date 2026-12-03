@@ -386,6 +386,8 @@ export default function ToolsPage() {
   const [sudoPassword, setSudoPassword] = React.useState("");
   const [installingMap, setInstallingMap] = React.useState<Record<string, boolean>>({});
   const [installLogs, setInstallLogs] = React.useState<string[]>([]);
+  const [failCounts, setFailCounts] = React.useState<Record<string, number>>({});
+  const [escalatedTasks, setEscalatedTasks] = React.useState<Record<string, string>>({});
 
   const reload = React.useCallback(() => {
     api.tools().then(setTools).catch(() => setTools([]));
@@ -408,6 +410,27 @@ export default function ToolsPage() {
     api.settings().then((s) => setCaptureOn(!!s.traffic_capture)).catch(() => {});
   }, [reload, loadToolkit]);
 
+  async function assignToToolkiterAgent(binaries: string[], logs: string[]) {
+    if (binaries.length === 0) return;
+    const label = binaries.length <= 3 ? binaries.join(", ") : `${binaries.slice(0, 3).join(", ")} (+${binaries.length - 3} more)`;
+    try {
+      const task = await api.createTask({
+        name: `Install missing toolkit: ${label}`,
+        description: `Automated installation failed for: ${binaries.join(", ")}. Assigned to the toolkiter agent to diagnose and install.`,
+        goal: `Use the toolkiter agent / bash to diagnose why installation failed for [${binaries.join(", ")}], install all missing tools and dependencies (using curl/git/go/pipx/tar/source build into ~/.local/bin, ~/go/bin, or ~/wordlists), and verify each binary or wordlist works.\n\nRecent install logs:\n${logs.slice(-25).join("\n")}`,
+        seedFirstIntent: true,
+      });
+      setEscalatedTasks((prev) => {
+        const next = { ...prev };
+        for (const b of binaries) next[b] = task.id;
+        return next;
+      });
+      toast.success(`Assigned ${label} to toolkiter agent (Task #${task.id})`);
+    } catch (e) {
+      toast.error(`Failed to assign to agent: ${(e as Error).message}`);
+    }
+  }
+
   async function handleInstallToolkit(binaries?: string[]) {
     const key = binaries && binaries.length === 1 ? binaries[0] : "__all__";
     setInstallingMap((m) => ({ ...m, [key]: true }));
@@ -419,14 +442,34 @@ export default function ToolsPage() {
       setToolkitReport(res.report);
       setInstallLogs(res.logs ?? []);
       if (binaries && binaries.length === 1) {
-        const item = res.report.items?.find((it) => it.binary === binaries[0]);
+        const bin = binaries[0];
+        const item = res.report.items?.find((it) => it.binary === bin);
         if (item?.installed) {
-          toast.success(`Installed ${binaries[0]}`);
+          setFailCounts((fc) => ({ ...fc, [bin]: 0 }));
+          toast.success(`Installed ${bin}`);
         } else {
-          toast.error(`Failed to install ${binaries[0]} — check install logs`);
+          const nextCount = (failCounts[bin] ?? 0) + 1;
+          setFailCounts((fc) => ({ ...fc, [bin]: nextCount }));
+          if (nextCount >= 2 && !escalatedTasks[bin]) {
+            toast.error(`Failed to install ${bin} (${nextCount}x) — assigning to toolkiter agent`);
+            await assignToToolkiterAgent([bin], res.logs ?? []);
+          } else {
+            toast.error(`Failed to install ${bin} — check install logs (attempt ${nextCount}/2 before auto-assigning to agent)`);
+          }
         }
       } else {
-        toast.success(`Toolkit check complete: ${res.report.installed_count}/${res.report.total} installed`);
+        const stillMissing = res.report.missing ?? [];
+        if (stillMissing.length === 0) {
+          setFailCounts((fc) => ({ ...fc, __all__: 0 }));
+          toast.success(`All ${res.report.total} toolkit items installed`);
+        } else {
+          const nextCount = (failCounts.__all__ ?? 0) + 1;
+          setFailCounts((fc) => ({ ...fc, __all__: nextCount }));
+          toast.success(`Toolkit check complete: ${res.report.installed_count}/${res.report.total} installed`);
+          if (nextCount >= 2) {
+            await assignToToolkiterAgent(stillMissing, res.logs ?? []);
+          }
+        }
       }
     } catch (e) {
       toast.error(`Install failed: ${(e as Error).message}`);
@@ -460,9 +503,7 @@ export default function ToolsPage() {
         it.binary.toLowerCase().includes(q) ||
         it.category.toLowerCase().includes(q) ||
         it.description.toLowerCase().includes(q) ||
-        (it.apt_pkg ?? "").toLowerCase().includes(q) ||
-        (it.go_pkg ?? "").toLowerCase().includes(q) ||
-        (it.pip_pkg ?? "").toLowerCase().includes(q),
+        (it.source ?? "").toLowerCase().includes(q),
     );
   }, [toolkitReport, query]);
   const anyInstalling = Object.values(installingMap).some(Boolean);
@@ -678,13 +719,8 @@ export default function ToolsPage() {
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {filteredToolkitItems.map((item) => {
                     const isInstalling = !!installingMap[item.binary] || !!installingMap["__all__"];
-                    const sources = [
-                      item.apt_pkg ? `apt:${item.apt_pkg}` : null,
-                      item.go_pkg ? "go" : null,
-                      item.pip_pkg ? `pip:${item.pip_pkg}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
+                    const fails = failCounts[item.binary] ?? 0;
+                    const escalatedTaskId = escalatedTasks[item.binary];
                     return (
                       <div
                         key={item.binary}
@@ -712,19 +748,39 @@ export default function ToolsPage() {
                         </p>
                         <div className="mt-auto flex items-center justify-between gap-2 pt-1">
                           <span className="text-muted-foreground truncate font-mono text-[10px]">
-                            {item.installed ? item.resolved_path || "on PATH" : sources || "manual"}
+                            {item.installed ? item.resolved_path || "on PATH" : item.source || "script"}
                           </span>
                           {!item.installed && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="h-7 shrink-0 px-2.5 text-xs"
-                              disabled={isInstalling}
-                              onClick={() => handleInstallToolkit([item.binary])}
-                            >
-                              <DownloadIcon className="size-3" />
-                              {installingMap[item.binary] ? "Installing…" : "Install"}
-                            </Button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {escalatedTaskId ? (
+                                <a
+                                  href={`/function/tasks/detail?id=${encodeURIComponent(escalatedTaskId)}`}
+                                  className="text-primary text-[11px] font-medium underline underline-offset-2"
+                                >
+                                  Agent Task #{escalatedTaskId}
+                                </a>
+                              ) : fails > 0 ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 px-2 text-xs"
+                                  disabled={isInstalling}
+                                  onClick={() => assignToToolkiterAgent([item.binary], installLogs)}
+                                >
+                                  Assign Agent
+                                </Button>
+                              ) : null}
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-7 shrink-0 px-2.5 text-xs"
+                                disabled={isInstalling}
+                                onClick={() => handleInstallToolkit([item.binary])}
+                              >
+                                <DownloadIcon className="size-3" />
+                                {installingMap[item.binary] ? "Installing…" : "Install"}
+                              </Button>
+                            </div>
                           )}
                         </div>
                       </div>
