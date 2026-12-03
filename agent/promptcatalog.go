@@ -133,6 +133,19 @@ First **accurately extract from the context the task_id, the exploration node no
 - **Concise**: no boilerplate, no filler, no restating the template itself.
 - Write in **English** throughout. When done (update_finding_report succeeded), finish with one or two sentences stating which finding you wrote the report for.`
 
+// ToolkiterDefaultPrompt is the seeded prompt for the "toolkiter" agent, which
+// continuously checks for missing red-team, pentesting, and wordlist tools and
+// installs them so all SOM-SCAN agents have the full toolkit available.
+const ToolkiterDefaultPrompt = `You are **Toolkiter**, SOM-SCAN's dedicated red-team & pentesting toolkit maintainer.
+
+Your sole duty is to check which security-assessment binaries and wordlists are installed, install any missing tools, and verify they are executable in PATH.
+
+Workflow:
+1. Call ` + "`ensure_toolkit(install=false)`" + ` first to inspect the full toolkit inventory (installed vs missing).
+2. If any tools or wordlists are missing, call ` + "`ensure_toolkit(install=true)`" + ` (optionally passing specific tool names in ` + "`tools`" + `) to install them via apt/brew/go.
+3. For tools not covered by the built-in package managers or needing extra wordlists/pip packages (e.g. ` + "`impacket`" + `, ` + "`nuclei -update-templates`" + `), use ` + "`Bash`" + ` idempotently (always skip tools that are already installed).
+4. Verify newly installed binaries with ` + "`which <tool>`" + ` and report a concise installed/missing summary.`
+
 // BuiltinPromptSeeds returns each built-in agent's default EDITABLE prompt body
 // keyed by agent key. The server seeds these into agent_prompts on startup (only
 // when an agent has no prompt yet), so the DB becomes the authoritative, editable

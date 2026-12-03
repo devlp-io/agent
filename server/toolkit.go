@@ -11,31 +11,56 @@ import (
 	"time"
 )
 
-// ToolkitItem defines a core authorized security-assessment CLI tool.
+// ToolkitItem defines a core authorized security-assessment CLI tool or wordlist asset.
 type ToolkitItem struct {
 	Binary  string
+	Path    string // optional filesystem path check (e.g. /usr/share/seclists)
 	AptPkg  string
 	BrewPkg string
 	GoPkg   string
 }
 
-// DefaultToolkit is the curated baseline ethical-hacking & security-assessment toolkit.
+// DefaultToolkit is the curated red-team, pentesting, and wordlist toolkit.
 var DefaultToolkit = []ToolkitItem{
+	// Core utilities & DNS
 	{Binary: "curl", AptPkg: "curl", BrewPkg: "curl"},
 	{Binary: "python3", AptPkg: "python3", BrewPkg: "python3"},
 	{Binary: "jq", AptPkg: "jq", BrewPkg: "jq"},
 	{Binary: "whois", AptPkg: "whois", BrewPkg: "whois"},
 	{Binary: "dig", AptPkg: "dnsutils", BrewPkg: "bind"},
+	// Network & service scanning
 	{Binary: "nmap", AptPkg: "nmap", BrewPkg: "nmap"},
-	{Binary: "sqlmap", AptPkg: "sqlmap", BrewPkg: "sqlmap"},
-	{Binary: "nikto", AptPkg: "nikto", BrewPkg: "nikto"},
+	{Binary: "masscan", AptPkg: "masscan", BrewPkg: "masscan"},
+	{Binary: "naabu", GoPkg: "github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"},
+	{Binary: "sslscan", AptPkg: "sslscan", BrewPkg: "sslscan"},
+	{Binary: "smbclient", AptPkg: "smbclient"},
+	{Binary: "enum4linux", AptPkg: "enum4linux"},
+	// Web & API discovery / crawling / WAF / fingerprinting
 	{Binary: "whatweb", AptPkg: "whatweb"},
+	{Binary: "wafw00f", AptPkg: "wafw00f"},
+	{Binary: "httpx", BrewPkg: "httpx", GoPkg: "github.com/projectdiscovery/httpx/cmd/httpx@latest"},
+	{Binary: "katana", GoPkg: "github.com/projectdiscovery/katana/cmd/katana@latest"},
+	{Binary: "subfinder", BrewPkg: "subfinder", GoPkg: "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"},
+	{Binary: "dnsx", GoPkg: "github.com/projectdiscovery/dnsx/cmd/dnsx@latest"},
+	{Binary: "assetfinder", GoPkg: "github.com/tomnomnom/assetfinder@latest"},
+	{Binary: "gau", GoPkg: "github.com/lc/gau/v2/cmd/gau@latest"},
+	{Binary: "waybackurls", GoPkg: "github.com/tomnomnom/waybackurls@latest"},
+	// Fuzzing, vulnerability scanning & exploitation
 	{Binary: "ffuf", AptPkg: "ffuf", BrewPkg: "ffuf", GoPkg: "github.com/ffuf/ffuf/v2@latest"},
 	{Binary: "gobuster", AptPkg: "gobuster", BrewPkg: "gobuster", GoPkg: "github.com/OJ/gobuster/v3@latest"},
-	{Binary: "subfinder", BrewPkg: "subfinder", GoPkg: "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"},
-	{Binary: "httpx", BrewPkg: "httpx", GoPkg: "github.com/projectdiscovery/httpx/cmd/httpx@latest"},
-	{Binary: "dnsx", GoPkg: "github.com/projectdiscovery/dnsx/cmd/dnsx@latest"},
+	{Binary: "nikto", AptPkg: "nikto", BrewPkg: "nikto"},
 	{Binary: "nuclei", BrewPkg: "nuclei", GoPkg: "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"},
+	{Binary: "sqlmap", AptPkg: "sqlmap", BrewPkg: "sqlmap"},
+	{Binary: "commix", AptPkg: "commix"},
+	{Binary: "dalfox", GoPkg: "github.com/hahwul/dalfox/v2@latest"},
+	{Binary: "interactsh-client", GoPkg: "github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest"},
+	// Auth & credential testing
+	{Binary: "hydra", AptPkg: "hydra", BrewPkg: "hydra"},
+	{Binary: "john", AptPkg: "john", BrewPkg: "john-jumbo"},
+	{Binary: "hashcat", AptPkg: "hashcat", BrewPkg: "hashcat"},
+	// Wordlists
+	{Binary: "seclists", Path: "/usr/share/seclists", AptPkg: "seclists", BrewPkg: "seclists"},
+	{Binary: "dirb-wordlists", Path: "/usr/share/wordlists/dirb/common.txt", AptPkg: "dirb"},
 }
 
 // prependUserToolDirs adds ~/go/bin and ~/.local/bin to PATH so installed tools
@@ -60,9 +85,22 @@ func prependUserToolDirs() {
 	}
 }
 
+func isToolItemInstalled(item ToolkitItem) bool {
+	if item.Path != "" {
+		if _, err := os.Stat(item.Path); err == nil {
+			return true
+		}
+	}
+	if item.Binary != "" {
+		if _, err := exec.LookPath(item.Binary); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func isToolInstalled(binary string) bool {
-	_, err := exec.LookPath(binary)
-	return err == nil
+	return isToolItemInstalled(ToolkitItem{Binary: binary})
 }
 
 // EnsureToolkitAsync checks DefaultToolkit in the background on startup,
@@ -80,11 +118,55 @@ func EnsureToolkitAsync() {
 	}()
 }
 
+// ToolkitStatusReport returns current installed/missing counts and names.
+func ToolkitStatusReport() map[string]any {
+	prependUserToolDirs()
+	var installed, missing []string
+	for _, item := range DefaultToolkit {
+		if isToolItemInstalled(item) {
+			installed = append(installed, item.Binary)
+		} else {
+			missing = append(missing, item.Binary)
+		}
+	}
+	return map[string]any{
+		"total":           len(DefaultToolkit),
+		"installed_count": len(installed),
+		"missing_count":   len(missing),
+		"installed":       installed,
+		"missing":         missing,
+	}
+}
+
+// EnsureToolkitSync checks and installs missing tools (all DefaultToolkit if only is empty),
+// returning the updated ToolkitStatusReport.
+func EnsureToolkitSync(only []string) map[string]any {
+	prependUserToolDirs()
+	items := DefaultToolkit
+	if len(only) > 0 {
+		want := make(map[string]bool, len(only))
+		for _, n := range only {
+			want[strings.ToLower(strings.TrimSpace(n))] = true
+		}
+		var filtered []ToolkitItem
+		for _, item := range DefaultToolkit {
+			if want[strings.ToLower(item.Binary)] {
+				filtered = append(filtered, item)
+			}
+		}
+		if len(filtered) > 0 {
+			items = filtered
+		}
+	}
+	ensureToolkit(items)
+	return ToolkitStatusReport()
+}
+
 func ensureToolkit(items []ToolkitItem) {
 	var installed []string
 	var missing []ToolkitItem
 	for _, item := range items {
-		if isToolInstalled(item.Binary) {
+		if isToolItemInstalled(item) {
 			installed = append(installed, item.Binary)
 		} else {
 			missing = append(missing, item)
@@ -141,7 +223,7 @@ func ensureToolkit(items []ToolkitItem) {
 	// 3. Go-based security tools (works without root, installs into ~/go/bin)
 	if goBin, err := exec.LookPath("go"); err == nil {
 		for _, m := range missing {
-			if m.GoPkg == "" || isToolInstalled(m.Binary) {
+			if m.GoPkg == "" || isToolItemInstalled(m) {
 				continue
 			}
 			log.Printf("[toolkit] installing %s via go install %s", m.Binary, m.GoPkg)
@@ -169,4 +251,3 @@ func runToolkitInstall(bin string, args ...string) {
 	}
 	log.Printf("[toolkit] %s completed", bin)
 }
-

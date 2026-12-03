@@ -27,6 +27,7 @@ func (s *Server) platformTools() []actool.CoreTool {
 		s.toolCreateMCP(),
 		s.toolUpdateMCP(),
 		s.toolDeleteAssetsByHost(),
+		s.toolEnsureToolkit(),
 	}
 }
 
@@ -36,6 +37,7 @@ var platformToolKeys = []string{
 	"create_custom_tool", "update_custom_tool",
 	"create_mcp", "update_mcp",
 	"delete_assets_by_host",
+	"ensure_toolkit",
 }
 
 // ---- assets ----
@@ -391,5 +393,40 @@ func (s *Server) toolUpdateMCP() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text(fmt.Sprintf("mcp updated: id=%d", a.ID)), nil
+		})
+}
+
+func (s *Server) toolEnsureToolkit() actool.CoreTool {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"install": map[string]any{
+				"type":        "boolean",
+				"description": "When true, installs missing red-team, pentesting, and wordlist tools via apt/brew/go; when false (default), only inspects installed vs missing tools.",
+			},
+			"tools": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "string"},
+				"description": "Optional subset of tool names to check/install (e.g. [\"katana\", \"seclists\"]). Omit to check all tools.",
+			},
+		},
+	}
+	return wrTool("ensure_toolkit",
+		"Check installed vs missing red-team/pentest CLI tools and wordlists, and optionally install missing ones.",
+		schema,
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			var req struct {
+				Install bool     `json:"install"`
+				Tools   []string `json:"tools"`
+			}
+			_ = json.Unmarshal(in, &req)
+			var rep map[string]any
+			if req.Install {
+				rep = EnsureToolkitSync(req.Tools)
+			} else {
+				rep = ToolkitStatusReport()
+			}
+			b, _ := json.MarshalIndent(rep, "", "  ")
+			return actool.Text(string(b)), nil
 		})
 }

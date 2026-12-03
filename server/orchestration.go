@@ -634,6 +634,9 @@ func (s *Server) seedOrchestrationTools() {
 			// operator input requests are an executor concern (captcha/OTP walls)
 			bindings = json.RawMessage(`["worker","pentest"]`)
 		}
+		if t.Name() == "ensure_toolkit" {
+			bindings = json.RawMessage(`["auto","worker","pentest","toolkiter"]`)
+		}
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	s.refreshBuiltinToolSchemas()
@@ -652,6 +655,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
+	s.seedToolkiterAgent()            // seeds the "toolkiter" agent + ensure_toolkit bindings (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
@@ -1010,6 +1014,35 @@ func (s *Server) seedReporterAgent() {
 		log.Printf("[reporter] failed to create trigger: %v", err)
 	}
 	log.Printf("[reporter] seeded the 'report writer' agent + finding trigger")
+}
+
+// seedToolkiterAgent presets the "toolkiter" custom agent (one-time) so any user
+// or orchestrator can invoke it to check and install missing red-team/pentest tools.
+func (s *Server) seedToolkiterAgent() {
+	const flag = "toolkiter_agent_seed_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+
+	if exist, _ := s.m.pg.GetAgentByKey("toolkiter"); exist != nil {
+		return
+	}
+	a, err := s.m.pg.CreateAgent("toolkiter", "Toolkiter",
+		"Red-team & pentesting toolkit maintainer: checks installed binaries and wordlists, installs missing tools, and verifies PATH availability.")
+	if err != nil {
+		log.Printf("[toolkiter] failed to create agent: %v", err)
+		return
+	}
+	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ToolkiterDefaultPrompt); err != nil {
+		log.Printf("[toolkiter] seed prompt failed: %v", err)
+	}
+	if err := s.m.pg.AddAgentToToolBinding("toolkiter", []string{
+		"ensure_toolkit",
+	}); err != nil {
+		log.Printf("[toolkiter] failed to bind tools: %v", err)
+	}
+	log.Printf("[toolkiter] seeded the 'toolkiter' agent + ensure_toolkit binding")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

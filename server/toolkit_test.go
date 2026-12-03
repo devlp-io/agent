@@ -24,3 +24,25 @@ func TestDefaultToolkitNonEmpty(t *testing.T) {
 	}
 }
 
+func TestToolkitStatusReportAndExpandedTools(t *testing.T) {
+	rep := ToolkitStatusReport()
+	total, _ := rep["total"].(int)
+	if total < 25 {
+		t.Fatalf("expected expanded DefaultToolkit (>=25 items), got %d", total)
+	}
+	want := map[string]bool{
+		"katana": false, "dalfox": false, "interactsh-client": false,
+		"hydra": false, "masscan": false, "seclists": false, "dirb-wordlists": false,
+	}
+	for _, item := range DefaultToolkit {
+		if _, ok := want[item.Binary]; ok {
+			want[item.Binary] = true
+		}
+	}
+	for name, seen := range want {
+		if !seen {
+			t.Fatalf("expected %s in DefaultToolkit", name)
+		}
+	}
+}
+

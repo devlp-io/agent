@@ -21,11 +21,22 @@ check_apt jq jq
 check_apt whois whois
 check_apt dig dnsutils
 check_apt nmap nmap
+check_apt masscan masscan
+check_apt sslscan sslscan
+check_apt smbclient smbclient
+check_apt enum4linux enum4linux
 check_apt sqlmap sqlmap
+check_apt commix commix
 check_apt nikto nikto
 check_apt whatweb whatweb
+check_apt wafw00f wafw00f
 check_apt ffuf ffuf
 check_apt gobuster gobuster
+check_apt hydra hydra
+check_apt john john
+check_apt hashcat hashcat
+if [ ! -d /usr/share/seclists ]; then APT_PKGS+=(seclists); fi
+if [ ! -f /usr/share/wordlists/dirb/common.txt ]; then APT_PKGS+=(dirb); fi
 
 if [ "${#APT_PKGS[@]}" -gt 0 ]; then
   echo "[toolkit] installing missing apt packages: ${APT_PKGS[*]}"
@@ -58,6 +69,13 @@ install_go_tool subfinder "github.com/projectdiscovery/subfinder/v2/cmd/subfinde
 install_go_tool httpx "github.com/projectdiscovery/httpx/cmd/httpx@latest"
 install_go_tool dnsx "github.com/projectdiscovery/dnsx/cmd/dnsx@latest"
 install_go_tool nuclei "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"
+install_go_tool katana "github.com/projectdiscovery/katana/cmd/katana@latest"
+install_go_tool naabu "github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"
+install_go_tool dalfox "github.com/hahwul/dalfox/v2@latest"
+install_go_tool interactsh-client "github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest"
+install_go_tool gau "github.com/lc/gau/v2/cmd/gau@latest"
+install_go_tool waybackurls "github.com/tomnomnom/waybackurls@latest"
+install_go_tool assetfinder "github.com/tomnomnom/assetfinder@latest"
 
 echo "[toolkit] ready."
 
