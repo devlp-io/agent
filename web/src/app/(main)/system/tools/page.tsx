@@ -412,12 +412,17 @@ export default function ToolsPage() {
 
   async function assignToToolkiterAgent(binaries: string[], logs: string[]) {
     if (binaries.length === 0) return;
+    const isSingle = binaries.length === 1;
     const label = binaries.length <= 3 ? binaries.join(", ") : `${binaries.slice(0, 3).join(", ")} (+${binaries.length - 3} more)`;
     try {
       const task = await api.createTask({
-        name: `Install missing toolkit: ${label}`,
-        description: `Automated installation failed for: ${binaries.join(", ")}. Assigned to the toolkiter agent to diagnose and install.`,
-        goal: `Use the toolkiter agent / bash to diagnose why installation failed for [${binaries.join(", ")}], install all missing tools and dependencies (using curl/git/go/pipx/tar/source build into ~/.local/bin, ~/go/bin, or ~/wordlists), and verify each binary or wordlist works.\n\nRecent install logs:\n${logs.slice(-25).join("\n")}`,
+        name: isSingle ? `Install tool: ${binaries[0]}` : `Install missing toolkit: ${label}`,
+        description: isSingle
+          ? `Automated installation failed for ${binaries[0]}. Assigned to the toolkiter agent to install and verify ONLY ${binaries[0]}.`
+          : `Automated installation failed for: ${binaries.join(", ")}. Assigned to the toolkiter agent to diagnose and install.`,
+        goal: isSingle
+          ? `Use the toolkiter agent / bash to diagnose why installation failed for ONLY the requested tool: ${binaries[0]}. Do NOT install other unrelated toolkit tools unless they are direct dependencies of ${binaries[0]}. Install ${binaries[0]} (e.g. via prebuilt binary, source build into ~/.local/bin, or package manager) and verify ${binaries[0]} works.\n\nRecent install logs:\n${logs.slice(-25).join("\n")}`
+          : `Use the toolkiter agent / bash to diagnose why installation failed for ONLY these tools: [${binaries.join(", ")}]. Install them and their direct dependencies (using curl/git/go/pipx/tar/source build into ~/.local/bin, ~/go/bin, or ~/wordlists), and verify each binary or wordlist works.\n\nRecent install logs:\n${logs.slice(-25).join("\n")}`,
         seedFirstIntent: true,
       });
       setEscalatedTasks((prev) => {
@@ -450,9 +455,12 @@ export default function ToolsPage() {
         } else {
           const nextCount = (failCounts[bin] ?? 0) + 1;
           setFailCounts((fc) => ({ ...fc, [bin]: nextCount }));
+          const needsSudo = (res.logs ?? []).some((l) => l.includes("enter WSL sudo password"));
           if (nextCount >= 2 && !escalatedTasks[bin]) {
             toast.error(`Failed to install ${bin} (${nextCount}x) — assigning to toolkiter agent`);
             await assignToToolkiterAgent([bin], res.logs ?? []);
+          } else if (needsSudo) {
+            toast.error(`${bin} requires your WSL / Sudo Password above (or click Assign Agent to handle it)`);
           } else {
             toast.error(`Failed to install ${bin} — check install logs (attempt ${nextCount}/2 before auto-assigning to agent)`);
           }
