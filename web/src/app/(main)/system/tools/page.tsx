@@ -479,6 +479,12 @@ export default function ToolsPage() {
         <div className="relative w-64">
           <SearchIcon className="text-muted-foreground absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2" />
           <Input
+            type="search"
+            name="tool-filter-query"
+            autoComplete="off"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-form-type="other"
             className="h-8 pl-8 text-sm"
             placeholder={t("Search tool name, description, agent…")}
             value={query}
@@ -618,7 +624,11 @@ export default function ToolsPage() {
                 </div>
                 <Input
                   type="password"
-                  autoComplete="off"
+                  name="wsl-sudo-pass"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   className="h-8 max-w-xs text-sm"
                   placeholder="Optional: for apt-get / Metasploit installs (in-memory only)"
                   value={sudoPassword}
@@ -656,9 +666,14 @@ export default function ToolsPage() {
                   Scanning system toolkit…
                 </p>
               ) : filteredToolkitItems.length === 0 ? (
-                <p className="text-muted-foreground py-8 text-center text-sm">
-                  {query.trim() ? "No matching toolkit tools." : "Unable to load toolkit status."}
-                </p>
+                <div className="text-muted-foreground flex flex-col items-center gap-2 py-8 text-center text-sm">
+                  <p>{query.trim() ? `No matching toolkit tools for "${query.trim()}".` : "Unable to load toolkit status."}</p>
+                  {query.trim() && (
+                    <Button size="sm" variant="outline" onClick={() => setQuery("")}>
+                      Clear search
+                    </Button>
+                  )}
+                </div>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {filteredToolkitItems.map((item) => {
