@@ -77,7 +77,7 @@ export function CompanySwitcher() {
             <SidebarMenuButton
               size="lg"
               aria-label={t("Switch company")}
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="rounded-xl border border-sidebar-border/70 bg-sidebar-accent/30 px-2.5 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
               {active ? (
                 <Avatar className="size-8 shrink-0 rounded-md">

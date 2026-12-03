@@ -668,6 +668,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.seedToolkiterAgent()            // seeds the "toolkiter" agent + ensure_toolkit bindings (one-time)
+	s.seedEnsureToolkitAllAgents()    // binds ensure_toolkit onto all operational agents (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
@@ -1055,6 +1056,23 @@ func (s *Server) seedToolkiterAgent() {
 		log.Printf("[toolkiter] failed to bind tools: %v", err)
 	}
 	log.Printf("[toolkiter] seeded the 'toolkiter' agent + ensure_toolkit binding")
+}
+
+// seedEnsureToolkitAllAgents binds ensure_toolkit to every operational agent so any
+// agent can inspect, use, or install missing red-team/pentest tools on demand.
+func (s *Server) seedEnsureToolkitAllAgents() {
+	const flag = "ensure_toolkit_all_agents_v2"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+
+	for _, agentKey := range []string{"toolkiter", "auto", "mainagent", "pentest", "worker", "planner", "goals", "reporter"} {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"ensure_toolkit"}); err != nil {
+			log.Printf("[toolkit] failed to bind ensure_toolkit to %s: %v", agentKey, err)
+		}
+	}
+	log.Printf("[toolkit] bound ensure_toolkit to all operational agents")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

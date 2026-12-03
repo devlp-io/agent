@@ -37,16 +37,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
-      <SidebarHeader className="border-b border-sidebar-border/70 pb-3">
+      <SidebarHeader className="gap-2.5 border-b border-sidebar-border/60 bg-gradient-to-b from-primary/[0.04] to-transparent px-2.5 pb-3 pt-2.5">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild size="lg" className="hover:bg-transparent active:bg-transparent">
+            <SidebarMenuButton asChild size="lg" className="h-11 rounded-xl px-2 hover:bg-sidebar-accent/40 active:bg-sidebar-accent/50">
               <Link prefetch={false} href="/function/tasks">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/somscan-logo.svg" alt="SOM-SCAN" width={32} height={32} className="shrink-0 rounded-lg shadow-xs ring-1 ring-primary/20" />
+                <img src="/somscan-logo.svg" alt="SOM-SCAN" width={34} height={34} className="shrink-0 rounded-xl shadow-sm ring-1 ring-primary/25" />
                 <div className="flex min-w-0 flex-1 items-center justify-between gap-2 group-data-[collapsible=icon]:hidden">
                   <span className="truncate font-bold tracking-tight text-base text-foreground">{APP_CONFIG.name}</span>
-                  <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                  <span className="shrink-0 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
                     SecOps
                   </span>
                 </div>
@@ -56,12 +56,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         </SidebarMenu>
         <CompanySwitcher />
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="px-1 py-2">
         <NavMain items={currentUser.role === "admin" ? [...sidebarItems, adminSidebarGroup] : sidebarItems} />
         {/* <NavDocuments items={data.documents} /> */}
         {/* <NavSecondary items={data.navSecondary} className="mt-auto" /> */}
       </SidebarContent>
-      <SidebarFooter>
+      <SidebarFooter className="border-t border-sidebar-border/60 bg-sidebar-accent/15 px-2 py-2">
         <NavUser user={currentUser} />
       </SidebarFooter>
     </Sidebar>
