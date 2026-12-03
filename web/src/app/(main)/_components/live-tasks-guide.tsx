@@ -3,7 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
-import { ActivityIcon, ArrowRightIcon, CircleDotIcon, PauseCircleIcon, SparklesIcon, StopCircleIcon } from "lucide-react";
+import { ActivityIcon, ArrowRightIcon, CheckCircle2Icon, CircleDotIcon, PauseCircleIcon, SparklesIcon, StopCircleIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,13 @@ function taskStatusBadge(t: Task) {
     return (
       <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">
         {t.status}
+      </Badge>
+    );
+  }
+  if (t.status === "done") {
+    return (
+      <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 px-1.5 py-0 text-[10px]">
+        Completed
       </Badge>
     );
   }
@@ -152,22 +159,27 @@ export function LiveTasksGuide() {
   }, [newestTask]);
 
   const live = tasks.filter(isLiveTask);
+  const paused = tasks.filter((t) => !!t.paused);
   const stopped = tasks.filter(isStoppedTask);
   const ordered = React.useMemo(() => {
-    const rest = tasks.filter((t) => !isLiveTask(t) && !isStoppedTask(t));
-    return [...live, ...stopped, ...rest].slice(0, 6);
-  }, [tasks, live, stopped]);
+    const rest = [...tasks.filter((t) => !isLiveTask(t))].sort((a, b) => Number(b.id) - Number(a.id));
+    return [...live, ...rest].slice(0, 6);
+  }, [tasks, live]);
 
   const hasLive = live.length > 0;
-  const hasStopped = !hasLive && stopped.length > 0;
+  const hasPaused = !hasLive && paused.length > 0;
+  const hasCompleted = !hasLive && !hasPaused && newestTask?.status === "done";
+  const hasStopped = !hasLive && !hasPaused && !hasCompleted && stopped.length > 0;
 
   const pillClasses = cn(
     "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
     hasLive
       ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
-      : hasStopped
-        ? "border-amber-500/35 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
-        : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
+      : hasCompleted
+        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15"
+        : hasPaused || hasStopped
+          ? "border-amber-500/35 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
+          : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
   );
 
   const pillContent = (
@@ -177,16 +189,22 @@ export function LiveTasksGuide() {
           "size-1.5 rounded-full",
           hasLive
             ? "animate-pulse bg-emerald-500"
-            : hasStopped
-              ? "bg-amber-500"
-              : "bg-muted-foreground/60",
+            : hasCompleted
+              ? "bg-emerald-500"
+              : hasPaused || hasStopped
+                ? "bg-amber-500"
+                : "bg-muted-foreground/60",
         )}
       />
       {hasLive
         ? `${live.length} Live`
-        : hasStopped
-          ? `${stopped.length} Stopped`
-          : "Idle"}
+        : hasPaused
+          ? `${paused.length} Paused`
+          : hasCompleted
+            ? "Completed"
+            : hasStopped
+              ? `${stopped.length} Stopped`
+              : "Idle"}
     </>
   );
 
@@ -213,7 +231,9 @@ export function LiveTasksGuide() {
                 <p className="flex items-center gap-1.5 text-xs font-semibold">
                   {hasLive ? (
                     <ActivityIcon className="size-3.5 text-emerald-500" />
-                  ) : hasStopped ? (
+                  ) : hasCompleted ? (
+                    <CheckCircle2Icon className="size-3.5 text-emerald-500" />
+                  ) : hasPaused || hasStopped ? (
                     <PauseCircleIcon className="size-3.5 text-amber-500" />
                   ) : (
                     <StopCircleIcon className="text-muted-foreground size-3.5" />
@@ -223,9 +243,11 @@ export function LiveTasksGuide() {
                 <p className="text-muted-foreground mt-0.5 text-[11px]">
                   {hasLive
                     ? `${live.length} task(s) actively running. Click any task below to inspect live progress.`
-                    : hasStopped
-                      ? `No live tasks. ${stopped.length} task(s) paused or stopped. Click to resume or inspect.`
-                      : "No active tasks running right now."}
+                    : hasCompleted
+                      ? "Latest assessment completed. Click any task below to review results."
+                      : hasPaused || hasStopped
+                        ? `No live tasks. ${paused.length || stopped.length} task(s) paused or stopped. Click to resume or inspect.`
+                        : "No active tasks running right now."}
                 </p>
               </div>
             </div>
