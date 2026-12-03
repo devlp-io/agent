@@ -17,13 +17,20 @@ func (s *Server) initBillingHooks() {
 			return
 		}
 		var taskID int64
-		owner := "local-admin"
+		owner := ""
 		if u.TaskID != "" {
 			if parsed, err := strconv.ParseInt(u.TaskID, 10, 64); err == nil && parsed > 0 {
 				taskID = parsed
 				if o, err := d.GetTaskOwner(taskID); err == nil && o != "" {
 					owner = o
 				}
+			}
+		}
+		if owner == "" {
+			if _, err := d.GetPlatformUser("local-devlp"); err == nil {
+				owner = "local-devlp"
+			} else {
+				owner = "local-admin"
 			}
 		}
 		insufficient, err := d.ChargeTaskUsage(
