@@ -13,16 +13,18 @@ import (
 
 func (s *Server) initBillingHooks() {
 	db.OnLLMUsageRecorded = func(d *db.DB, u *db.LLMUsage, usageID int64) {
-		if d == nil || u == nil || u.TaskID == "" {
+		if d == nil || u == nil {
 			return
 		}
-		taskID, err := strconv.ParseInt(u.TaskID, 10, 64)
-		if err != nil || taskID <= 0 {
-			return
-		}
-		owner, err := d.GetTaskOwner(taskID)
-		if err != nil || owner == "" {
-			return
+		var taskID int64
+		owner := "local-admin"
+		if u.TaskID != "" {
+			if parsed, err := strconv.ParseInt(u.TaskID, 10, 64); err == nil && parsed > 0 {
+				taskID = parsed
+				if o, err := d.GetTaskOwner(taskID); err == nil && o != "" {
+					owner = o
+				}
+			}
 		}
 		insufficient, err := d.ChargeTaskUsage(
 			context.Background(),
@@ -38,7 +40,7 @@ func (s *Server) initBillingHooks() {
 			log.Printf("[billing] charge failed for task #%d: %v", taskID, err)
 			return
 		}
-		if insufficient && s.m != nil {
+		if insufficient && taskID > 0 && s.m != nil {
 			log.Printf("[billing] task #%d paused due to insufficient credits (user=%s)", taskID, owner)
 			if s.engine != nil {
 				s.engine.Pause(u.TaskID, nil)
