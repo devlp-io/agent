@@ -442,6 +442,10 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 503, s.chatUnavailableReason())
 		return
 	}
+	if code, creditErr := s.enforcePositiveCredits(r.Context()); code != 0 {
+		writeErr(w, code, creditErr)
+		return
+	}
 
 	busyKey := s.convBusyKey(c.ID)
 	s.chatMu.Lock()

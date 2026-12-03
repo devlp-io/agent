@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"iter"
 	"log"
 	"net/http"
 	"net/url"
@@ -436,7 +437,39 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if c.RatePerSecond > 0 || c.RatePerMinute > 0 {
 		lc.RateLimit = &llm.RateLimit{PerSecond: c.RatePerSecond, PerMinute: c.RatePerMinute}
 	}
-	return llm.NewProvider(lc)
+	p, err := llm.NewProvider(lc)
+	if err != nil {
+		return nil, err
+	}
+	return creditGuardProvider{inner: p}, nil
+}
+
+// BeforeLLMCall, if set by the server, runs immediately before every upstream
+// LLM API request (Stream or Complete) and aborts if credits are exhausted.
+var BeforeLLMCall func(ctx context.Context) error
+
+type creditGuardProvider struct {
+	inner llm.Provider
+}
+
+func (g creditGuardProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	if BeforeLLMCall != nil {
+		if err := BeforeLLMCall(ctx); err != nil {
+			return func(yield func(llm.StreamEvent, error) bool) {
+				yield(llm.StreamEvent{}, err)
+			}
+		}
+	}
+	return g.inner.Stream(ctx, req)
+}
+
+func (g creditGuardProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	if BeforeLLMCall != nil {
+		if err := BeforeLLMCall(ctx); err != nil {
+			return llm.Message{}, "", llm.Usage{}, err
+		}
+	}
+	return g.inner.Complete(ctx, req)
 }
 
 // IsQuotaExhaustedMessage deliberately recognizes only explicit balance,

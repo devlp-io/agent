@@ -8,10 +8,43 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
+func (s *Server) defaultBillingOwner(d *db.DB) string {
+	if d == nil {
+		return "local-admin"
+	}
+	if _, err := d.GetPlatformUser("local-devlp"); err == nil {
+		return "local-devlp"
+	}
+	return "local-admin"
+}
+
 func (s *Server) initBillingHooks() {
+	agent.BeforeLLMCall = func(ctx context.Context) error {
+		if s.m == nil || s.m.PG() == nil {
+			return nil
+		}
+		pg := s.m.PG()
+		owner := ""
+		if p := principalFromContext(ctx); p != nil && p.UserID != "" {
+			owner = p.UserID
+		}
+		if owner == "" {
+			owner = s.defaultBillingOwner(pg)
+		}
+		u, err := pg.GetPlatformUser(owner)
+		if err != nil {
+			return nil
+		}
+		if u.CreditBalanceMicros <= 0 {
+			return fmt.Errorf("insufficient credit balance ($0.00 remaining). Please purchase credits in Billing to continue")
+		}
+		return nil
+	}
+
 	db.OnLLMUsageRecorded = func(d *db.DB, u *db.LLMUsage, usageID int64) {
 		if d == nil || u == nil {
 			return
@@ -27,11 +60,7 @@ func (s *Server) initBillingHooks() {
 			}
 		}
 		if owner == "" {
-			if _, err := d.GetPlatformUser("local-devlp"); err == nil {
-				owner = "local-devlp"
-			} else {
-				owner = "local-admin"
-			}
+			owner = s.defaultBillingOwner(d)
 		}
 		insufficient, err := d.ChargeTaskUsage(
 			context.Background(),
@@ -47,15 +76,56 @@ func (s *Server) initBillingHooks() {
 			log.Printf("[billing] charge failed for task #%d: %v", taskID, err)
 			return
 		}
-		if insufficient && taskID > 0 && s.m != nil {
-			log.Printf("[billing] task #%d paused due to insufficient credits (user=%s)", taskID, owner)
-			if s.engine != nil {
-				s.engine.Pause(u.TaskID, nil)
+		if insufficient {
+			if taskID > 0 && s.m != nil {
+				log.Printf("[billing] task #%d paused due to insufficient credits (user=%s)", taskID, owner)
+				if s.engine != nil {
+					s.engine.Pause(u.TaskID, nil)
+				}
+				_ = s.m.ApplyTaskPause(u.TaskID)
+				_ = d.ReleaseTaskReservation(context.Background(), taskID)
 			}
-			_ = s.m.ApplyTaskPause(u.TaskID)
-			_ = d.ReleaseTaskReservation(context.Background(), taskID)
+			// Also immediately stop any in-flight /chat or conversation runs when credits hit $0.00.
+			log.Printf("[billing] stopping active conversations due to $0.00 balance (user=%s)", owner)
+			s.chatMu.Lock()
+			cancels := make([]context.CancelCauseFunc, 0, len(s.chatCancel))
+			for _, c := range s.chatCancel {
+				if c != nil {
+					cancels = append(cancels, c)
+				}
+			}
+			s.chatMu.Unlock()
+			for _, cancel := range cancels {
+				cancel(agent.AbortChatStoppedByUser)
+			}
 		}
 	}
+}
+
+// enforcePositiveCredits checks that the active user has >$0.00 before starting a /chat turn.
+func (s *Server) enforcePositiveCredits(ctx context.Context) (int, string) {
+	if s.m == nil || s.m.PG() == nil {
+		return 0, ""
+	}
+	pg := s.m.PG()
+	owner := ""
+	if p := principalFromContext(ctx); p != nil {
+		if p.Status != "active" {
+			return 403, "Account suspended"
+		}
+		owner = p.UserID
+	}
+	if owner == "" {
+		owner = s.defaultBillingOwner(pg)
+	}
+	u, err := pg.GetPlatformUser(owner)
+	if err != nil {
+		return 0, ""
+	}
+	if u.CreditBalanceMicros <= 0 {
+		return 402, "Insufficient credit balance ($0.00 available). Please purchase credits in Billing."
+	}
+	return 0, ""
 }
 
 // enforceAndReserveTaskCredits checks balance and reserves credits when platform billing applies.
