@@ -24,9 +24,6 @@ func (s *Server) initBillingHooks() {
 		if err != nil || owner == "" {
 			return
 		}
-		if owner == "local-admin" && os.Getenv("SOMSCAN_ENFORCE_BILLING") != "1" {
-			return
-		}
 		insufficient, err := d.ChargeTaskUsage(
 			context.Background(),
 			owner,
@@ -62,10 +59,6 @@ func (s *Server) enforceAndReserveTaskCredits(ctx context.Context) (string, int,
 	if p.Status != "active" {
 		return "", 403, "Account suspended"
 	}
-	enforce := p.AuthMode == "firebase" || os.Getenv("SOMSCAN_ENFORCE_BILLING") == "1"
-	if !enforce || p.IsAdmin() && os.Getenv("SOMSCAN_ENFORCE_BILLING") != "1" {
-		return p.UserID, 0, ""
-	}
 	pg := s.m.PG()
 	if pg == nil {
 		return p.UserID, 0, ""
@@ -74,7 +67,7 @@ func (s *Server) enforceAndReserveTaskCredits(ctx context.Context) (string, int,
 	if err != nil {
 		return "", 403, "User profile not initialized"
 	}
-	if u.CreditBalanceMicros < db.DefaultTaskReserveMicros {
+	if u.CreditBalanceMicros <= 0 || u.CreditBalanceMicros < db.DefaultTaskReserveMicros {
 		return "", 402, fmt.Sprintf("Insufficient credit balance ($%.2f available, $%.2f minimum required to start a task). Please purchase credits in Billing.",
 			float64(u.CreditBalanceMicros)/float64(db.MicrosPerDollar),
 			float64(db.DefaultTaskReserveMicros)/float64(db.MicrosPerDollar))
@@ -88,11 +81,6 @@ func (s *Server) finalizeTaskCreditReserve(ctx context.Context, ownerID string, 
 	}
 	pg := s.m.PG()
 	_ = pg.SetTaskOwner(taskID, ownerID)
-	p := principalFromContext(ctx)
-	enforce := (p != nil && p.AuthMode == "firebase") || os.Getenv("SOMSCAN_ENFORCE_BILLING") == "1"
-	if !enforce || (p != nil && p.IsAdmin() && os.Getenv("SOMSCAN_ENFORCE_BILLING") != "1") {
-		return
-	}
 	if err := pg.ReserveTaskCredits(ctx, ownerID, taskID, db.DefaultTaskReserveMicros); err != nil {
 		log.Printf("[billing] reserve failed for task #%d (user=%s): %v", taskID, ownerID, err)
 	}
