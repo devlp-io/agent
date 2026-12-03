@@ -268,18 +268,34 @@ export function LiveTasksGuide() {
               <span className="text-muted-foreground flex items-center gap-1 text-[10px]">
                 <CircleDotIcon className="size-3" /> Updates every 6s
               </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-2 text-xs"
-                onClick={() => {
-                  setOpen(false);
-                  router.push("/function/tasks");
-                }}
-              >
-                All Tasks
-                <ArrowRightIcon className="ml-1 size-3" />
-              </Button>
+              <div className="flex items-center gap-1">
+                {isDashboard && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => {
+                      setOpen(false);
+                      setSpotlightReason("first");
+                      setSpotlightOpen(true);
+                    }}
+                  >
+                    Preview Guide
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => {
+                    setOpen(false);
+                    router.push("/function/tasks");
+                  }}
+                >
+                  All Tasks
+                  <ArrowRightIcon className="ml-1 size-3" />
+                </Button>
+              </div>
             </div>
           </div>
         </PopoverContent>
