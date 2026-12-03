@@ -41,6 +41,7 @@ var DefaultToolkit = []ToolkitItem{
 	{Binary: "curl", Category: "Core", Description: "HTTP client & payload transfer", AptPkg: "curl", BrewPkg: "curl"},
 	{Binary: "python3", Category: "Core", Description: "Python runtime for exploit & PoC scripts", AptPkg: "python3", BrewPkg: "python3"},
 	{Binary: "jq", Category: "Core", Description: "JSON processor for API telemetry", AptPkg: "jq", BrewPkg: "jq"},
+	{Binary: "playwright-cli", Category: "Core", Description: "Headless browser automation & JS challenge solver", Script: `npm install -g @playwright/cli@latest && export PATH="$HOME/.local/node/bin:$PATH" && playwright-cli install chromium`},
 	{Binary: "whois", Category: "Recon", Description: "Domain & IP ownership lookup", AptPkg: "whois", BrewPkg: "whois"},
 	{Binary: "dig", Category: "Recon", Description: "DNS record & zone enumeration", AptPkg: "dnsutils", BrewPkg: "bind"},
 	// Network & service scanning
@@ -101,6 +102,7 @@ func prependUserToolDirs() {
 	for _, dir := range []string{
 		filepath.Join(home, "go", "bin"),
 		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".local", "node", "bin"),
 		"/opt/metasploit-framework/bin",
 	} {
 		if !strings.Contains(cur, dir) {
