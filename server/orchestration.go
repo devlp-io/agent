@@ -335,7 +335,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if creditCode != 0 {
 				return actool.Errorf(creditMsg), nil
 			}
-			companyIDs := s.resolveSpawnCompanyIDs(a.CompanyIDs, a.Company, a.ParentRef, a.Description+" "+a.Goal)
+			companyIDs := s.resolveSpawnCompanyIDs(db.OwnerUserIDFromContext(ctx), a.CompanyIDs, a.Company, a.ParentRef, a.Description+" "+a.Goal)
 			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
 				CompanyIDs:           companyIDs,
 				SourceTaskIDs:        sourceIDs,
@@ -365,7 +365,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 		})
 }
 
-func (s *Server) resolveSpawnCompanyIDs(explicit []int64, companyName, parentRef, text string) []int64 {
+func (s *Server) resolveSpawnCompanyIDs(ownerUserID string, explicit []int64, companyName, parentRef, text string) []int64 {
 	seen := map[int64]bool{}
 	var out []int64
 	add := func(id int64) {
@@ -382,7 +382,7 @@ func (s *Server) resolveSpawnCompanyIDs(explicit []int64, companyName, parentRef
 	}
 	cs := s.companyStore()
 	if cs != nil {
-		if companies, err := cs.ListCompanies(); err == nil {
+		if companies, err := cs.ListCompaniesOwned(ownerUserID); err == nil {
 			q := strings.ToLower(strings.TrimSpace(companyName))
 			if q != "" {
 				if id, err := strconv.ParseInt(q, 10, 64); err == nil && id > 0 {

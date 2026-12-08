@@ -1123,6 +1123,59 @@ func (s *AssetStore) CountByType(typ string) (int, error) {
 	return n, err
 }
 
+// QueryByTypeForOwner filters assets by type and owning user (via company or task ownership).
+func (s *AssetStore) QueryByTypeForOwner(typ, ownerUserID string, limit, offset int) ([]*Asset, error) {
+	if ownerUserID == "" {
+		return s.QueryByType(typ, limit, offset)
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.Query(`
+SELECT a.id, a.type, a.company_id, array_to_json(a.task_ids)::text,
+       COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.ip,''),
+       COALESCE(a.c_segment::text,''), a.port,
+       COALESCE(a.icp,''), array_to_json(a.bound_domains)::text, array_to_json(a.open_ports)::text, COALESCE(a.record_type,''),
+       array_to_json(a.record_value)::text, COALESCE(a.bundle_id,''), COALESCE(a.app_name,''),
+       COALESCE(a.category,''), COALESCE(a.app_description,''), COALESCE(a.app_icp,''),
+       COALESCE(a.url,''), COALESCE(a.service_type,''), COALESCE(a.service_name,''),
+       COALESCE(a.favicon_mmh3,''), a.status_code, a.content_length,
+       COALESCE(a.page_title,''), array_to_json(a.technologies)::text, array_to_json(a.auth)::text,
+       COALESCE(a.method,''), array_to_json(a.params)::text, a.extra, a.last_seen::text
+FROM assets a
+WHERE a.type = $1
+  AND (
+    EXISTS (SELECT 1 FROM companies c WHERE c.id = a.company_id AND c.owner_user_id = $4)
+    OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ANY(a.task_ids) AND t.owner_user_id = $4)
+  )
+ORDER BY a.last_seen DESC, a.id DESC
+LIMIT $2 OFFSET $3`, typ, limit, offset, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAssets(rows)
+}
+
+// CountByTypeForOwner returns the asset count of typ belonging to ownerUserID.
+func (s *AssetStore) CountByTypeForOwner(typ, ownerUserID string) (int, error) {
+	if ownerUserID == "" {
+		return s.CountByType(typ)
+	}
+	var n int
+	err := s.db.QueryRow(`
+SELECT count(*) FROM assets a
+WHERE a.type = $1
+  AND (
+    EXISTS (SELECT 1 FROM companies c WHERE c.id = a.company_id AND c.owner_user_id = $2)
+    OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ANY(a.task_ids) AND t.owner_user_id = $2)
+  )`, typ, ownerUserID).Scan(&n)
+	return n, err
+}
+
 // QueryByCompany returns assets for a company, optionally filtered by type.
 // limit <= 0 means no limit.
 func (s *AssetStore) QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error) {
@@ -1470,6 +1523,23 @@ func (s *AssetStore) DeleteByIDs(ids []int64) (int64, error) {
 // CountsByType returns asset counts per type.
 func (s *AssetStore) CountsByType() (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets GROUP BY type`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTypeCounts(rows)
+}
+
+// CountsByTypeForOwner returns asset counts per type belonging to ownerUserID.
+func (s *AssetStore) CountsByTypeForOwner(ownerUserID string) (map[string]int, error) {
+	if ownerUserID == "" {
+		return s.CountsByType()
+	}
+	rows, err := s.db.Query(`
+SELECT a.type, COUNT(*) FROM assets a
+WHERE EXISTS (SELECT 1 FROM companies c WHERE c.id = a.company_id AND c.owner_user_id = $1)
+   OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ANY(a.task_ids) AND t.owner_user_id = $1)
+GROUP BY a.type`, ownerUserID)
 	if err != nil {
 		return nil, err
 	}

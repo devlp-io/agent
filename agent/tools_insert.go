@@ -216,7 +216,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				}, "type"),
 			},
 		}, "assets"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("insert_assets is not enabled: AssetStore is not initialized"), nil
 			}
@@ -421,7 +421,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			"reason":  str("attribution basis (evidence/source); required"),
 			"logo":    str("company logo URL (optional; only effective when creating a new company)"),
 		}, "company", "scope"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.cs == nil {
 				return actool.Errorf("add_company_scope is not enabled: CompanyStore is not initialized"), nil
 			}
@@ -437,7 +437,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			if strings.TrimSpace(a.Company) == "" {
 				return actool.Errorf("company must not be empty"), nil
 			}
-			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo)
+			companyID, _, err := t.cs.UpsertCompanyOwned(a.Company, a.Logo, db.OwnerUserIDFromContext(ctx))
 			if err != nil {
 				return actool.Errorf("failed to create/get company: " + err.Error()), nil
 			}
@@ -479,7 +479,7 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			"value":   str("[single] company name or id / domain / IP / CIDR / ICP / keyword"),
 			"reason":  str("basis for adding (for audit); required"),
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("add_task_scope is not enabled: AssetStore is not initialized"), nil
 			}
@@ -535,7 +535,7 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 			"page":      intp("page number, starting at 1 (default 1)"),
 			"page_size": intp("entries per page (default 10)"),
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("list_untested_assets is not enabled: AssetStore is not initialized"), nil
 			}
@@ -583,7 +583,7 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			"limit":  intp("return cap, default 10 (optional)"),
 			"offset": intp("pagination offset, default 0 (optional)"),
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("list_assets is not enabled: AssetStore is not initialized"), nil
 			}
@@ -633,7 +633,7 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 		obj(map[string]any{
 			"search": str("fuzzy filter by company name (optional, case-insensitive); empty returns all"),
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.cs == nil {
 				return actool.Errorf("list_companies is not enabled: CompanyStore is not initialized"), nil
 			}

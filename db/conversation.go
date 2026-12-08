@@ -60,7 +60,8 @@ type Conversation struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 	// TargetGate is the per-conversation opt-in of the approval gate for asset
 	// targets (a chat has no task). false (default) = no gate.
-	TargetGate bool `json:"target_gate"`
+	TargetGate  bool   `json:"target_gate"`
+	OwnerUserID string `json:"owner_user_id,omitempty"`
 }
 
 // ConversationPatch updates only the fields whose pointers are non-nil.
@@ -70,12 +71,12 @@ type ConversationPatch struct {
 	TargetGate *bool
 }
 
-const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, target_gate`
+const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, target_gate, COALESCE(owner_user_id,'')`
 
 func scanConv(row interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var pinnedAt sql.NullTime
-	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.TargetGate)
+	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.TargetGate, &c.OwnerUserID)
 	if pinnedAt.Valid {
 		c.Pinned = true
 		c.PinnedAt = &pinnedAt.Time
@@ -92,6 +93,11 @@ func (d *DB) CreateConversation(agentKey, title string, llmProfileID *int64) (*C
 // CreateConversationGated is CreateConversation with the target-gate opt-in set
 // at creation.
 func (d *DB) CreateConversationGated(agentKey, title string, llmProfileID *int64, targetGate bool) (*Conversation, error) {
+	return d.CreateConversationGatedOwned(agentKey, title, llmProfileID, targetGate, "")
+}
+
+// CreateConversationGatedOwned creates a conversation owned by ownerUserID.
+func (d *DB) CreateConversationGatedOwned(agentKey, title string, llmProfileID *int64, targetGate bool, ownerUserID string) (*Conversation, error) {
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
@@ -102,8 +108,8 @@ func (d *DB) CreateConversationGated(agentKey, title string, llmProfileID *int64
 	// by this transaction before it takes a profile lock, matching DeleteProfile's
 	// child-row -> profile-row protocol.
 	c, err := scanConv(tx.QueryRow(`
-INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate) VALUES ($1, $2, NULL, $3)
-RETURNING `+convCols, agentKey, title, targetGate))
+INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate, owner_user_id) VALUES ($1, $2, NULL, $3, $4)
+RETURNING `+convCols, agentKey, title, targetGate, ownerUserID))
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +156,14 @@ func (d *DB) UpdateConversationProfile(id int64, llmProfileID *int64) error {
 
 // ListConversations returns all threads, most-recently-updated first.
 func (d *DB) ListConversations() ([]*Conversation, error) {
-	rows, err := d.Query(`SELECT ` + convCols + ` FROM conversations
-ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DESC, id DESC`)
+	return d.ListConversationsOwned("")
+}
+
+// ListConversationsOwned returns threads belonging to ownerUserID (or all if empty).
+func (d *DB) ListConversationsOwned(ownerUserID string) ([]*Conversation, error) {
+	rows, err := d.Query(`SELECT `+convCols+` FROM conversations
+WHERE ($1 = '' OR owner_user_id = $1)
+ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DESC, id DESC`, ownerUserID)
 	if err != nil {
 		return nil, err
 	}

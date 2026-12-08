@@ -1133,7 +1133,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		out["traffic"] = c
 		out["traffic_enabled"] = true
 	}
-	if counts, err := s.m.Assets().CountsByType(); err == nil {
+	if counts, err := s.m.Assets().CountsByTypeForOwner(requestUserID(r)); err == nil {
 		total := 0
 		for _, n := range counts {
 			total += n
@@ -1146,6 +1146,11 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	// never silently follows a globally-changed active task); empty = active.
 	taskParam := r.URL.Query().Get("task")
 	t := s.m.ResolveTask(taskParam)
+	if t != nil {
+		if uid := requestUserID(r); uid != "" && t.OwnerUserID != "" && t.OwnerUserID != uid {
+			t = nil
+		}
+	}
 	if t == nil {
 		if taskParam != "" && taskParam != "active" {
 			writeErr(w, 404, "task not found")
@@ -1224,8 +1229,12 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	// non-numeric id, or one no task is scoped to, returns an empty list.
 	companyParam := strings.TrimSpace(r.URL.Query().Get("company"))
 	companyID, companyErr := strconv.ParseInt(companyParam, 10, 64)
+	uid := requestUserID(r)
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
+		if uid != "" && t.OwnerUserID != uid {
+			continue
+		}
 		if companyParam != "" && (companyErr != nil || !slices.Contains(t.lifecycleSnapshot().CompanyIDs, companyID)) {
 			continue
 		}
@@ -1310,6 +1319,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "task not found")
 		return
 	}
+	if uid := requestUserID(r); uid != "" && t.OwnerUserID != "" && t.OwnerUserID != uid {
+		writeErr(w, 404, "task not found")
+		return
+	}
 	var req struct {
 		Action string `json:"action"`
 	}
@@ -1320,6 +1333,12 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if req.Action != "pause" && req.Action != "resume" {
 		writeErr(w, 400, "action must be pause|resume")
 		return
+	}
+	if req.Action == "resume" {
+		if code, msg := s.enforcePositiveCredits(r.Context()); code != 0 {
+			writeErr(w, code, msg)
+			return
+		}
 	}
 	result, err := s.applyTaskControl(t, req.Action)
 	if err != nil {
@@ -2107,6 +2126,10 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "task not found")
 		return
 	}
+	if uid := requestUserID(r); uid != "" && t.OwnerUserID != "" && t.OwnerUserID != uid {
+		writeErr(w, 404, "task not found")
+		return
+	}
 	dto := taskDTO(t, s.resolvedTaskStatus(t))
 	metrics, err := s.m.PG().TaskListMetrics(t.ExpID)
 	if err != nil {
@@ -2308,8 +2331,10 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// With page/limit → server-side pagination {items,total,...}; without → a bare array (for dashboard aggregation,
 		// same compat policy as the intents endpoint). Filtering/sorting is pushed down to SQL uniformly, and the bare
 		// array honours the filters too: the dashboard narrows by the active company through asset_scope.
+		ff := findingFilterFromQuery(q)
+		ff.OwnerUserID = requestUserID(r)
 		if q.Get("page") == "" && q.Get("limit") == "" {
-			fs, _ := s.m.pg.ListFindingsFiltered(findingFilterFromQuery(q), 500)
+			fs, _ := s.m.pg.ListFindingsFiltered(ff, 500)
 			assets := s.resolveFindingAssets(fs)
 			out := make([]FindingDTO, 0, len(fs))
 			for _, f := range fs {
@@ -2320,7 +2345,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		}
 		page := findingPaginationParam(q.Get("page"), 1, 0)
 		limit := findingPaginationParam(q.Get("limit"), 20, 200)
-		fs, total, err := s.m.pg.ListFindingsPage(findingFilterFromQuery(q), page, limit)
+		fs, total, err := s.m.pg.ListFindingsPage(ff, page, limit)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return

@@ -57,7 +57,7 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	cs, err := pg.ListConversations()
+	cs, err := pg.ListConversationsOwned(requestUserID(r))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -117,7 +117,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("Title must be at most %d characters", maxConversationTitleRunes))
 		return
 	}
-	c, err := pg.CreateConversationGated(req.AgentKey, title, req.LLMProfileID, req.TargetGate)
+	c, err := pg.CreateConversationGatedOwned(req.AgentKey, title, req.LLMProfileID, req.TargetGate, requestUserID(r))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -166,6 +166,10 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 		return nil, nil, false
 	}
 	if c == nil {
+		writeErr(w, 404, "conversation not found")
+		return nil, nil, false
+	}
+	if uid := requestUserID(r); uid != "" && c.OwnerUserID != "" && c.OwnerUserID != uid {
 		writeErr(w, 404, "conversation not found")
 		return nil, nil, false
 	}
@@ -495,6 +499,7 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 // busyKey clears when the run ends (best-effort in-flight marker).
 func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMessage ...string) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	ctx = db.WithOwnerUserID(ctx, c.OwnerUserID)
 	// Only the human-message handler supplies this field, before adding the
 	// attachment manifest. Scheduler/retest prompts must not be labelled as users.
 	if len(userMessage) == 1 {
@@ -509,6 +514,7 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 // for completion before starting the next queued fire for the same agent.
 func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	ctx = db.WithOwnerUserID(ctx, c.OwnerUserID)
 	s.runConversationTurn(ctx, cancel, c, msg, busyKey)
 }
 

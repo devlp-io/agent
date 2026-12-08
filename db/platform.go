@@ -984,3 +984,23 @@ func (d *DB) SetTaskOwner(taskID int64, userID string) error {
 	return err
 }
 
+type ownerUserIDCtxKey struct{}
+
+// WithOwnerUserID attaches the authenticated platform user ID to ctx so background
+// agent tools (add_company_scope, spawn_task, billing) inherit the caller's tenant.
+func WithOwnerUserID(ctx context.Context, userID string) context.Context {
+	if ctx == nil || userID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ownerUserIDCtxKey{}, userID)
+}
+
+// OwnerUserIDFromContext returns the caller user ID attached via WithOwnerUserID.
+func OwnerUserIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ownerUserIDCtxKey{}).(string)
+	return v
+}
+

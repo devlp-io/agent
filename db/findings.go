@@ -199,7 +199,8 @@ type FindingFilter struct {
 	// no live asset and no such task scope shows only under "all companies".
 	// A company id that does not exist, or is not a number, matches nothing.
 	// Empty = do not filter by company. An AssetScope of c:<id> means the same.
-	Company string
+	Company     string
+	OwnerUserID string
 
 	// The three below are resolved from AssetScope by applyAssetScope; callers
 	// do not set them.
@@ -301,6 +302,10 @@ func (f FindingFilter) where() (string, []any) {
 			f.evidence ILIKE %s ESCAPE '\' OR
 			COALESCE(f.report, '') ILIKE %s ESCAPE '\'
 		)`, placeholder, placeholder, placeholder, placeholder, placeholder))
+	}
+	if f.OwnerUserID != "" {
+		args = append(args, f.OwnerUserID)
+		conds = append(conds, fmt.Sprintf("COALESCE(t.owner_user_id,'') = $%d", len(args)))
 	}
 	if len(conds) == 0 {
 		return "", args

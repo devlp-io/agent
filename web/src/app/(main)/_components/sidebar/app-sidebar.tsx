@@ -57,7 +57,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <CompanySwitcher />
       </SidebarHeader>
       <SidebarContent className="px-1 py-2">
-        <NavMain items={currentUser.role === "admin" ? [...sidebarItems, adminSidebarGroup] : sidebarItems} />
+        <NavMain
+          items={
+            currentUser.role === "admin"
+              ? [...sidebarItems, adminSidebarGroup]
+              : sidebarItems.filter((g) => g.id !== 3)
+          }
+        />
         {/* <NavDocuments items={data.documents} /> */}
         {/* <NavSecondary items={data.navSecondary} className="mt-auto" /> */}
       </SidebarContent>

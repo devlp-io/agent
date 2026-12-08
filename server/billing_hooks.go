@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -11,6 +12,16 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
+
+func requestUserID(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if p := principalFromContext(r.Context()); p != nil {
+		return p.UserID
+	}
+	return ""
+}
 
 func (s *Server) defaultBillingOwner(d *db.DB) string {
 	if d == nil {
@@ -28,9 +39,11 @@ func (s *Server) initBillingHooks() {
 			return nil
 		}
 		pg := s.m.PG()
-		owner := ""
-		if p := principalFromContext(ctx); p != nil && p.UserID != "" {
-			owner = p.UserID
+		owner := db.OwnerUserIDFromContext(ctx)
+		if owner == "" {
+			if p := principalFromContext(ctx); p != nil && p.UserID != "" {
+				owner = p.UserID
+			}
 		}
 		if owner == "" {
 			owner = s.defaultBillingOwner(pg)
@@ -57,6 +70,12 @@ func (s *Server) initBillingHooks() {
 				if o, err := d.GetTaskOwner(taskID); err == nil && o != "" {
 					owner = o
 				}
+			}
+		}
+		if owner == "" {
+			var latestConvOwner string
+			if err := d.QueryRow(`SELECT COALESCE(owner_user_id,'') FROM conversations WHERE owner_user_id <> '' ORDER BY updated_at DESC, id DESC LIMIT 1`).Scan(&latestConvOwner); err == nil && latestConvOwner != "" {
+				owner = latestConvOwner
 			}
 		}
 		if owner == "" {
@@ -131,18 +150,25 @@ func (s *Server) enforcePositiveCredits(ctx context.Context) (int, string) {
 // enforceAndReserveTaskCredits checks balance and reserves credits when platform billing applies.
 // Returns (ownerUserID, httpStatus, errorMessage). httpStatus == 0 means OK.
 func (s *Server) enforceAndReserveTaskCredits(ctx context.Context) (string, int, string) {
+	owner := ""
 	p := principalFromContext(ctx)
-	if p == nil {
-		return "", 0, ""
+	if p != nil {
+		if p.Status != "active" {
+			return "", 403, "Account suspended"
+		}
+		owner = p.UserID
 	}
-	if p.Status != "active" {
-		return "", 403, "Account suspended"
+	if owner == "" {
+		owner = db.OwnerUserIDFromContext(ctx)
+	}
+	if owner == "" {
+		return "", 0, ""
 	}
 	pg := s.m.PG()
 	if pg == nil {
-		return p.UserID, 0, ""
+		return owner, 0, ""
 	}
-	u, err := pg.GetPlatformUser(p.UserID)
+	u, err := pg.GetPlatformUser(owner)
 	if err != nil {
 		return "", 403, "User profile not initialized"
 	}
@@ -151,7 +177,7 @@ func (s *Server) enforceAndReserveTaskCredits(ctx context.Context) (string, int,
 			float64(u.CreditBalanceMicros)/float64(db.MicrosPerDollar),
 			float64(db.DefaultTaskReserveMicros)/float64(db.MicrosPerDollar))
 	}
-	return p.UserID, 0, ""
+	return owner, 0, ""
 }
 
 func (s *Server) finalizeTaskCreditReserve(ctx context.Context, ownerID string, taskID int64) {
@@ -160,6 +186,9 @@ func (s *Server) finalizeTaskCreditReserve(ctx context.Context, ownerID string, 
 	}
 	pg := s.m.PG()
 	_ = pg.SetTaskOwner(taskID, ownerID)
+	if t, ok := s.m.Task(strconv.FormatInt(taskID, 10)); ok {
+		t.OwnerUserID = ownerID
+	}
 	if err := pg.ReserveTaskCredits(ctx, ownerID, taskID, db.DefaultTaskReserveMicros); err != nil {
 		log.Printf("[billing] reserve failed for task #%d (user=%s): %v", taskID, ownerID, err)
 	}

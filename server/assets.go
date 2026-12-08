@@ -107,7 +107,7 @@ func (s *Server) listCompanies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "database unavailable")
 		return
 	}
-	companies, err := cs.ListCompanies()
+	companies, err := cs.ListCompaniesOwned(requestUserID(r))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -142,7 +142,7 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id, added, skipped, invalid, scopeErrs, err := cs.CreateCompanyWithScope(req.Name, req.Logo, req.Scope, "api")
+	id, added, skipped, invalid, scopeErrs, err := cs.CreateCompanyWithScopeOwned(req.Name, req.Logo, req.Scope, "api", requestUserID(r))
 	if err != nil {
 		if errors.Is(err, db.ErrCompanyNameConflict) {
 			writeErr(w, http.StatusConflict, "Company name already exists")
@@ -183,6 +183,13 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 400, "invalid id")
 		return
+	}
+	if uid := requestUserID(r); uid != "" {
+		owner, oerr := cs.GetCompanyOwner(id)
+		if oerr != nil || (owner != "" && owner != uid) {
+			writeErr(w, 404, "company not found")
+			return
+		}
 	}
 	c, err := cs.GetCompany(id)
 	if err != nil {
@@ -227,6 +234,13 @@ func (s *Server) addCompanyScope(w http.ResponseWriter, r *http.Request) {
 	if err := db.ValidateCompanyScopeInputBounds(req.Scope); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if uid := requestUserID(r); uid != "" {
+		owner, oerr := cs.GetCompanyOwner(id)
+		if oerr != nil || (owner != "" && owner != uid) {
+			writeErr(w, http.StatusNotFound, "company not found")
+			return
+		}
 	}
 	var added, skipped, invalid int
 	var errs []string
@@ -401,9 +415,16 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 			if typ == "" {
 				typ = "root_domain"
 			}
-			total, err = as.CountByType(typ)
-			if err == nil && offset < total {
-				assets, err = as.QueryByType(typ, limit, offset)
+			if uid := requestUserID(r); uid != "" {
+				total, err = as.CountByTypeForOwner(typ, uid)
+				if err == nil && offset < total {
+					assets, err = as.QueryByTypeForOwner(typ, uid, limit, offset)
+				}
+			} else {
+				total, err = as.CountByType(typ)
+				if err == nil && offset < total {
+					assets, err = as.QueryByType(typ, limit, offset)
+				}
 			}
 		}
 	}
@@ -433,6 +454,8 @@ func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if taskID, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64); taskID > 0 {
 		counts, err = as.CountsByTypeForTask(taskID)
+	} else if uid := requestUserID(r); uid != "" {
+		counts, err = as.CountsByTypeForOwner(uid)
 	} else {
 		counts, err = as.CountsByType()
 	}

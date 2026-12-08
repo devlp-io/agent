@@ -17,11 +17,12 @@ import (
 // Company is a row in the companies table.
 type Company struct {
 	ID        int64   `json:"id"`
-	Name      string  `json:"name"`
-	NKey      string  `json:"nkey"`
-	Logo      *string `json:"logo,omitempty"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
+	Name        string  `json:"name"`
+	NKey        string  `json:"nkey"`
+	Logo        *string `json:"logo,omitempty"`
+	OwnerUserID string  `json:"owner_user_id,omitempty"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 }
 
 // CompanyWithScope extends Company with its scope rules and asset count.
@@ -100,19 +101,25 @@ func companyNKey(name string) string {
 // UpsertCompany creates or updates a company by name. Returns the id and whether
 // a new row was created.
 func (s *CompanyStore) UpsertCompany(name, logo string) (id int64, created bool, err error) {
+	return s.UpsertCompanyOwned(name, logo, "")
+}
+
+// UpsertCompanyOwned creates or updates a company attributed to ownerUserID.
+func (s *CompanyStore) UpsertCompanyOwned(name, logo, ownerUserID string) (id int64, created bool, err error) {
 	nkey := companyNKey(name)
 	var logoVal any
 	if logo != "" {
 		logoVal = logo
 	}
 	err = s.db.QueryRow(`
-INSERT INTO companies(name, nkey, logo)
-VALUES ($1, $2, $3)
+INSERT INTO companies(name, nkey, logo, owner_user_id)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (nkey) DO UPDATE SET
     name = EXCLUDED.name,
     logo = COALESCE(EXCLUDED.logo, companies.logo),
+    owner_user_id = CASE WHEN companies.owner_user_id = '' THEN EXCLUDED.owner_user_id ELSE companies.owner_user_id END,
     updated_at = now()
-RETURNING id, (xmax = 0)`, name, nkey, logoVal).Scan(&id, &created)
+RETURNING id, (xmax = 0)`, name, nkey, logoVal, ownerUserID).Scan(&id, &created)
 	return
 }
 
@@ -121,6 +128,13 @@ RETURNING id, (xmax = 0)`, name, nkey, logoVal).Scan(&id, &created)
 // committed atomically. Invalid inputs retain the legacy partial-validation
 // contract and are reported without preventing valid rules from being stored.
 func (s *CompanyStore) CreateCompanyWithScope(name, logo string, inputs []ScopeInput, reason string) (
+	id int64, added, skipped, invalid int, validationErrors []string, err error,
+) {
+	return s.CreateCompanyWithScopeOwned(name, logo, inputs, reason, "")
+}
+
+// CreateCompanyWithScopeOwned creates a company owned by ownerUserID.
+func (s *CompanyStore) CreateCompanyWithScopeOwned(name, logo string, inputs []ScopeInput, reason, ownerUserID string) (
 	id int64, added, skipped, invalid int, validationErrors []string, err error,
 ) {
 	if err := ValidateCompanyScopeInputBounds(inputs); err != nil {
@@ -145,10 +159,10 @@ func (s *CompanyStore) CreateCompanyWithScope(name, logo string, inputs []ScopeI
 		logoVal = logo
 	}
 	if err := tx.QueryRow(`
-INSERT INTO companies(name, nkey, logo)
-VALUES ($1, $2, $3)
+INSERT INTO companies(name, nkey, logo, owner_user_id)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (nkey) DO NOTHING
-RETURNING id`, name, nkey, logoVal).Scan(&id); err != nil {
+RETURNING id`, name, nkey, logoVal, ownerUserID).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, 0, 0, invalid, validationErrors, ErrCompanyNameConflict
 		}
@@ -258,15 +272,31 @@ func (s *CompanyStore) DeleteCompanyWithAssets(id int64, deleteAssets bool) (ass
 	return assetsDeleted, nil
 }
 
+// GetCompanyOwner returns the owner_user_id for a company.
+func (s *CompanyStore) GetCompanyOwner(id int64) (string, error) {
+	var owner string
+	err := s.db.QueryRow(`SELECT COALESCE(owner_user_id,'') FROM companies WHERE id = $1`, id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrCompanyNotFound
+	}
+	return owner, err
+}
+
 // ListCompanies returns all companies with scope and asset count.
 func (s *CompanyStore) ListCompanies() ([]*CompanyWithScope, error) {
+	return s.ListCompaniesOwned("")
+}
+
+// ListCompaniesOwned returns companies filtered by owner_user_id when non-empty.
+func (s *CompanyStore) ListCompaniesOwned(ownerUserID string) ([]*CompanyWithScope, error) {
 	rows, err := s.db.Query(`
-SELECT c.id, c.name, c.nkey, c.logo, c.created_at::text, c.updated_at::text,
+SELECT c.id, c.name, c.nkey, c.logo, COALESCE(c.owner_user_id,''), c.created_at::text, c.updated_at::text,
        COUNT(DISTINCT a.id) AS asset_count
 FROM companies c
 LEFT JOIN assets a ON a.company_id = c.id
+WHERE ($1 = '' OR c.owner_user_id = $1)
 GROUP BY c.id
-ORDER BY c.name`)
+ORDER BY c.name`, ownerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +305,7 @@ ORDER BY c.name`)
 	var out []*CompanyWithScope
 	for rows.Next() {
 		cws := &CompanyWithScope{}
-		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo,
+		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo, &cws.OwnerUserID,
 			&cws.CreatedAt, &cws.UpdatedAt, &cws.AssetCount); err != nil {
 			return nil, err
 		}
