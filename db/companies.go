@@ -302,7 +302,7 @@ ORDER BY c.name`, ownerUserID)
 	}
 	defer rows.Close()
 
-	var out []*CompanyWithScope
+	out := make([]*CompanyWithScope, 0)
 	for rows.Next() {
 		cws := &CompanyWithScope{}
 		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo, &cws.OwnerUserID,
