@@ -330,9 +330,11 @@ function NavItemBadge({ badge }: { badge?: NavBadge }) {
         badge === "new" &&
           "border-green-600 text-green-600 peer-hover/menu-button:text-green-600 peer-data-active/menu-button:text-green-600",
         badge === "soon" && "border-muted-foreground text-muted-foreground",
+        badge === "beta" &&
+          "border-amber-500/50 bg-amber-500/10 text-[10px] font-semibold uppercase text-amber-600 dark:text-amber-400",
       )}
     >
-      {t(badge)}
+      {badge === "beta" ? "Beta" : t(badge)}
     </SidebarMenuBadge>
   );
 }

@@ -89,6 +89,22 @@ var DefaultToolkit = []ToolkitItem{
 	// Wordlists
 	{Binary: "seclists", Category: "Wordlists", Description: "SecLists discovery, fuzzing & password wordlists", Path: "/usr/share/seclists", AptPkg: "seclists", BrewPkg: "seclists", Script: `mkdir -p "$HOME/wordlists" && (git -C "$HOME/wordlists/seclists" pull -q || git clone --depth 1 https://github.com/danielmiessler/SecLists.git "$HOME/wordlists/seclists")`},
 	{Binary: "dirb-wordlists", Category: "Wordlists", Description: "Standard web path wordlists (/usr/share/wordlists/dirb)", Path: "/usr/share/wordlists/dirb/common.txt", AptPkg: "dirb", Script: `mkdir -p "$HOME/wordlists/dirb" && curl -fsSL https://raw.githubusercontent.com/v0re/dirb/master/wordlists/common.txt -o "$HOME/wordlists/dirb/common.txt" && curl -fsSL https://raw.githubusercontent.com/v0re/dirb/master/wordlists/big.txt -o "$HOME/wordlists/dirb/big.txt" && curl -fsSL https://raw.githubusercontent.com/v0re/dirb/master/wordlists/small.txt -o "$HOME/wordlists/dirb/small.txt"`},
+	// Android & Mobile Pentesting Toolchain
+	{Binary: "adb", Category: "Android / Mobile", Description: "Android Debug Bridge for device/emulator management & logcat", AptPkg: "adb", BrewPkg: "android-platform-tools"},
+	{Binary: "apktool", Category: "Android / Mobile", Description: "Android APK decoder, Smali disassembler & rebuilder", AptPkg: "apktool", BrewPkg: "apktool"},
+	{Binary: "jadx", Category: "Android / Mobile", Description: "Dex to Java/Kotlin decompiler for Android source inspection", AptPkg: "jadx", BrewPkg: "jadx"},
+	{Binary: "apksigner", Category: "Android / Mobile", Description: "Android APK v1/v2/v3 signing & certificate verifier", AptPkg: "apksigner", BrewPkg: "apksigner"},
+	{Binary: "zipalign", Category: "Android / Mobile", Description: "Android archive alignment utility required before APK signing", AptPkg: "zipalign", BrewPkg: "zipalign"},
+	{Binary: "aapt", Category: "Android / Mobile", Description: "Android Asset Packaging Tool for manifest & badging inspection", AptPkg: "aapt"},
+	{Binary: "keytool", Category: "Android / Mobile", Description: "Java keystore & test signing certificate utility", AptPkg: "default-jdk-headless"},
+	{Binary: "frida", Category: "Android / Mobile", Description: "Dynamic binary instrumentation toolkit for Android runtime hooking", PipPkg: "frida-tools"},
+	{Binary: "objection", Category: "Android / Mobile", Description: "Runtime mobile exploration toolkit powered by Frida", PipPkg: "objection"},
+	{Binary: "androguard", Category: "Android / Mobile", Description: "Python Android DEX, AXMLE, & static analysis framework", PipPkg: "androguard"},
+	{Binary: "mobsfscan", Category: "Android / Mobile", Description: "Static SAST rule scanner for Android/iOS source code (MASVS)", PipPkg: "mobsfscan"},
+	{Binary: "semgrep", Category: "Android / Mobile", Description: "Fast multi-language static security analysis engine", PipPkg: "semgrep", BrewPkg: "semgrep"},
+	{Binary: "mitmdump", Category: "Android / Mobile", Description: "Scriptable HTTPS interception proxy for mobile traffic analysis", AptPkg: "mitmproxy", PipPkg: "mitmproxy", BrewPkg: "mitmproxy"},
+	{Binary: "trufflehog", Category: "Android / Mobile", Description: "Secret and API credential scanner across APK files & bundles"},
+	{Binary: "jwt_tool", Category: "Android / Mobile", Description: "JWT token decoder and vulnerability tester for mobile APIs"},
 }
 
 // prependUserToolDirs adds ~/go/bin, ~/.local/bin, and /opt/metasploit-framework/bin to PATH.
