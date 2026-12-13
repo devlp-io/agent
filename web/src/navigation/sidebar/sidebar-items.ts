@@ -6,8 +6,6 @@ import {
   Brain,
   Bug,
   ClipboardList,
-  Code2,
-  Cpu,
   CreditCard,
   FolderOpen,
   FolderSync,
@@ -16,14 +14,12 @@ import {
   type LucideIcon,
   MessageSquare,
   Network,
-  Package,
   Plug,
   Radio,
   ScrollText,
   Settings2,
   ShieldAlert,
   ShieldCheck,
-  Smartphone,
   Sparkles,
   Target,
   Terminal,
@@ -33,7 +29,7 @@ import {
 
 import { t } from "@/i18n";
 
-export type NavBadge = "new" | "soon" | "beta";
+export type NavBadge = "new" | "soon";
 
 export interface NavSubItem {
   id: string;
@@ -81,16 +77,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
       { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
-    ],
-  },
-  {
-    id: 5,
-    label: "APK Pentesting (Beta)",
-    items: [
-      { id: "mobile-overview", title: "Mobile Overview", url: "/mobile", icon: Smartphone, badge: "beta" },
-      { id: "mobile-apps", title: "Applications & APKs", url: "/mobile/apps", icon: Package },
-      { id: "mobile-workspace", title: "APK Workspace & RE", url: "/mobile/workspace", icon: Code2 },
-      { id: "mobile-devices", title: "Emulators & ADB", url: "/mobile/devices", icon: Cpu },
     ],
   },
   {
