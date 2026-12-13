@@ -110,12 +110,9 @@ type Server struct {
 	// immediately, so a page reload / proxy timeout can't abort a live run. This
 	// map serializes turns per task — one main-agent run at a time per task, so
 	// concurrent messages don't corrupt the shared exp<id>-main transcript.
-	chatMu   sync.Mutex
-	chatBusy map[string]bool
-	// chatCancel holds the cancel func for each in-flight conversation run (keyed by
-	// convBusyKey), so a manual stop can abort JUST that session's agent run. Set/
-	// cleared alongside chatBusy under chatMu. Aborting a run does NOT touch the P3
-	// trigger queue — the drain goroutine simply proceeds to the next queued fire.
+	chatMu     sync.Mutex
+	chatBusy   map[string]bool
+	chatSteer  map[string][]string
 	chatCancel map[string]context.CancelCauseFunc
 
 	// triggerQ buffers P3 trigger fires PER AGENT. A per-agent "pump" launches runs up
@@ -197,6 +194,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
 	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+		chatSteer:  map[string][]string{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -4458,21 +4456,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "task is being deleted; cannot send a new message")
 		return
 	}
-	if s.chatBusy[t.ID] {
-		s.chatMu.Unlock()
-		writeErr(w, 409, "the main agent is still processing the previous message, please wait")
-		return
+	alreadyBusy := s.chatBusy[t.ID]
+	if !alreadyBusy {
+		s.chatBusy[t.ID] = true
 	}
-	ctx, cancel := context.WithCancelCause(s.ctx)
-	ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: req.Message})
-	s.chatBusy[t.ID] = true
-	s.chatCancel[t.ID] = cancel
 	s.chatMu.Unlock()
 
-	// The turn belongs to whichever main-agent segment the user is chatting in (any
-	// segment is interactive, like the top-level chat conversations). Stamp every
-	// mainagent row with it so this turn's transcript + activity land in that segment.
-	// Missing seg (older clients) falls back to the newest segment.
 	mainSeg := 0
 	if req.Seg != nil && *req.Seg >= 0 {
 		mainSeg = *req.Seg
@@ -4480,6 +4469,22 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		mainSeg, _ = t.Store.CurrentMainSeg()
 	}
 	segPtr := &mainSeg
+
+	if alreadyBusy {
+		humanTurn := userActivityWithAttachments("mainagent", req.Message, req.Attachments)
+		humanTurn.MainSeg = segPtr
+		s.engine.emitActivity(t, humanTurn)
+		mainDir := agent.EnsureRunDir(s.m.dir, maTaskIDForChat(t.ID), 0)
+		s.enqueueChatSteer(t.ID, composeAgentMessage(agentMessage, req.Attachments, mainDir))
+		writeJSON(w, 202, map[string]any{"status": "injected", "mode": "llm"})
+		return
+	}
+
+	ctx, cancel := context.WithCancelCause(s.ctx)
+	ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: req.Message})
+	s.chatMu.Lock()
+	s.chatCancel[t.ID] = cancel
+	s.chatMu.Unlock()
 
 	// Persist + broadcast the human turn so the main-agent orchestration session survives page
 	// reloads and updates live: the conversation lives in the activity stream as
@@ -4523,7 +4528,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			})
 			gctx = intercept.WithTargetScope(gctx, t.targetScope(intercept.DefaultTargetWaitBound))
 			s.engine.BeginLLMCall(t.ID)
-			_, err := ma.Chat(gctx, maTaskID, mainSeg, s.m.Assets(), t.Store, t.Goal, agentMsg, t.TargetGuard.Hooks(), emit, t.Notify, resume, t.NotifyGoal, t.NotifyHint)
+			chatHooks := chatSteerHooks{inner: t.TargetGuard.Hooks(), drain: func() (string, bool) { return s.drainChatSteer(t.ID) }}
+			_, err := ma.Chat(gctx, maTaskID, mainSeg, s.m.Assets(), t.Store, t.Goal, agentMsg, chatHooks, emit, t.Notify, resume, t.NotifyGoal, t.NotifyHint)
 			s.engine.EndLLMCall(t.ID)
 			if err != nil && ctx.Err() == nil {
 				s.engine.emitActivity(t, db.Activity{Worker: "mainagent", Kind: "text", IsError: true, Summary: "(main agent error: " + err.Error() + ")", MainSeg: segPtr})
@@ -4553,7 +4559,13 @@ func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
 	s.chatMu.Lock()
 	delete(s.chatBusy, taskID)
 	delete(s.chatCancel, taskID)
+	delete(s.chatSteer, taskID)
 	s.chatMu.Unlock()
+}
+
+func maTaskIDForChat(id string) int64 {
+	v, _ := strconv.ParseInt(id, 10, 64)
+	return v
 }
 
 // taskChatStatus reports the authoritative state of the task's main-agent turn.

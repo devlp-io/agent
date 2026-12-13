@@ -250,12 +250,18 @@ function Composer({
           rows={1}
           placeholder={placeholder}
           value={value}
-          disabled={disabled && !(running && allowBtw)}
+          disabled={disabled}
           onValueChange={onChange}
           onKeyDown={onKeyDown}
         />
-        {running && allowBtw && isBtwCommand(value) && (
-          <Button size="icon" onClick={onSend} aria-label={t("Send side question")} title={t("Send side question")}>
+        {running && (value.trim().length > 0 || atts.length > 0) && (
+          <Button
+            size="icon"
+            onClick={onSend}
+            disabled={disabled}
+            aria-label={allowBtw && isBtwCommand(value) ? t("Send side question") : t("Send message")}
+            title={allowBtw && isBtwCommand(value) ? t("Send side question") : "Inject live message"}
+          >
             <ArrowUpIcon />
           </Button>
         )}
@@ -739,7 +745,7 @@ function ChatView({
     const msg = input.trim();
     const atts = attachments;
     if (side.handleCommand(msg, () => setInput(""))) return;
-    if ((!msg && atts.length === 0) || sending || running) return;
+    if ((!msg && atts.length === 0) || sending) return;
     setSending(true);
     setInput("");
     setAttachments([]);
@@ -831,11 +837,11 @@ function ChatView({
         value={input}
         onChange={setInput}
         onSend={send}
-        disabled={running || sending}
+        disabled={sending}
         allowBtw
         placeholder={
           running
-            ? t("Agent is replying; type /btw to ask a side question…")
+            ? "Agent is replying — send a message to steer live, or /btw for a side question…"
             : t("Type a message, @ to reference records, Enter to send")
         }
         running={running}

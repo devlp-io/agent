@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/agentcore"
+	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -137,6 +138,12 @@ func sessionDirInside(workDir, sessionWorkDir string) bool {
 // tool_use / tool_result / text / result), tagged with the agent key as the
 // worker lane.
 func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
+	return c.ChatWithHooks(ctx, agentKey, sessionID, message, maxTurns, maxDuration, webSearch, nil, emit)
+}
+
+// ChatWithHooks is like Chat but layers an optional extra HookRunner (e.g. live
+// user steering/injection) outside c.guard.Hooks().
+func (c *ChatAgent) ChatWithHooks(ctx context.Context, agentKey, sessionID, message string, maxTurns int, maxDuration time.Duration, webSearch bool, extraHooks harness.HookRunner, emit func(db.Activity)) (string, error) {
 	// gate the global web-search opts by this agent's own flag.
 	ws := c.webSearch
 	if !webSearch {
@@ -205,7 +212,11 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		// On by default; ARTEX_UNTRUSTED_BOUNDARY=0 opts out: nonce-frame tool output as untrusted data.
 		UntrustedOutputBoundary: untrustedBoundaryEnabled(),
 	}
-	if c.guard != nil {
+	if c.guard != nil && extraHooks != nil {
+		opts.Hooks = chatCompositeHooks{outer: extraHooks, inner: c.guard.Hooks()}
+	} else if extraHooks != nil {
+		opts.Hooks = extraHooks
+	} else if c.guard != nil {
 		opts.Hooks = c.guard.Hooks()
 	}
 	opts.Hooks = SpillHooks(opts.Hooks, opts.ToolOutputDir)
@@ -239,4 +250,28 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		}
 	})
 	return text, err
+}
+
+type chatCompositeHooks struct {
+	outer harness.HookRunner
+	inner harness.HookRunner
+}
+
+func (h chatCompositeHooks) PreToolUse(ctx context.Context, name string, input []byte) (bool, string, []byte) {
+	if block, msg, mod := h.outer.PreToolUse(ctx, name, input); block || mod != nil {
+		return block, msg, mod
+	}
+	return h.inner.PreToolUse(ctx, name, input)
+}
+
+func (h chatCompositeHooks) PostToolUse(ctx context.Context, name string, input, result []byte, isErr bool) {
+	h.outer.PostToolUse(ctx, name, input, result, isErr)
+	h.inner.PostToolUse(ctx, name, input, result, isErr)
+}
+
+func (h chatCompositeHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []string, string) {
+	if prevent, blocking, msg := h.outer.Stop(ctx, messages); prevent || len(blocking) > 0 {
+		return prevent, blocking, msg
+	}
+	return h.inner.Stop(ctx, messages)
 }

@@ -1515,7 +1515,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
     const text = input.trim();
     const atts = attachments;
     if (side.handleCommand(text, () => setInput(""))) return;
-    if ((!text && atts.length === 0) || sending || mainBusy) return;
+    if ((!text && atts.length === 0) || sending) return;
     // No optimistic echo: the backend persists+broadcasts the human turn before it
     // returns, so it streams back over SSE (worker="mainagent") with its real DB
     // seq — the transcript renders it from server data like every other step. Clear
@@ -2006,15 +2006,21 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                       size="icon-xs"
                       variant="ghost"
                       onClick={() => fileInputRef.current?.click()}
-                      disabled={mainBusy || uploading}
+                      disabled={uploading}
                       title={t("Upload file")}
                       aria-label={t("Upload file")}
                     >
                       {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
                     </InputGroupButton>
-                    {mainBusy && isBtwCommand(input) && (
-                      <InputGroupButton size="icon-xs" onClick={send} aria-label={t("Send side question")}>
-                        <ArrowUpIcon />
+                    {mainBusy && (input.trim().length > 0 || attachments.length > 0) && (
+                      <InputGroupButton
+                        size="icon-xs"
+                        onClick={send}
+                        disabled={sending}
+                        aria-label={isBtwCommand(input) ? t("Send side question") : t("Send message")}
+                        title={isBtwCommand(input) ? t("Send side question") : "Inject live message"}
+                      >
+                        {sending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
                       </InputGroupButton>
                     )}
                     {mainBusy ? (
