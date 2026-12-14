@@ -675,6 +675,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.seedToolkiterAgent()            // seeds the "toolkiter" agent + ensure_toolkit bindings (one-time)
 	s.seedEnsureToolkitAllAgents()    // binds ensure_toolkit onto all operational agents (one-time)
+	s.seedSudoConfigAllAgents()       // binds sudo_config onto all operational agents (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
@@ -1079,6 +1080,23 @@ func (s *Server) seedEnsureToolkitAllAgents() {
 		}
 	}
 	log.Printf("[toolkit] bound ensure_toolkit to all operational agents")
+}
+
+// seedSudoConfigAllAgents binds sudo_config to every operational agent so agents can
+// check whether sudo is configured and save/validate an operator-provided sudo password.
+func (s *Server) seedSudoConfigAllAgents() {
+	const flag = "sudo_config_all_agents_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+
+	for _, agentKey := range []string{"toolkiter", "auto", "mainagent", "pentest", "worker", "planner", "goals", "reporter"} {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"sudo_config"}); err != nil {
+			log.Printf("[sudo] failed to bind sudo_config to %s: %v", agentKey, err)
+		}
+	}
+	log.Printf("[sudo] bound sudo_config to all operational agents")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

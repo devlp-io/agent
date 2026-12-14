@@ -463,38 +463,38 @@ func (s *Server) savedSudoPassword() string {
 	return v
 }
 
-func (s *Server) testSudoPassword(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
-		return
+func findRealSudoBinary() string {
+	for _, p := range []string{"/usr/bin/sudo", "/bin/sudo"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
 	}
-	var req struct {
-		SudoPassword string `json:"sudo_password"`
+	if p, err := exec.LookPath("sudo"); err == nil {
+		return p
 	}
-	_ = decode(w, r, &req)
-	pw := req.SudoPassword
-	if pw == "" {
-		pw = s.savedSudoPassword()
-	}
+	return ""
+}
+
+// validateSudoPassword verifies sudo credentials using the real system sudo binary (-S -k).
+func validateSudoPassword(ctx context.Context, pw string) (ok bool, user string, errMsg string) {
 	if runtime.GOOS == "windows" {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "sudo validation requires Linux / WSL host"})
-		return
+		return false, "", "sudo validation requires Linux / WSL host"
 	}
 	if os.Geteuid() == 0 {
-		writeJSON(w, 200, map[string]any{"ok": true, "user": "root", "message": "Running as root (no sudo password required)"})
-		return
+		return true, "root", "Running as root (no sudo password required)"
 	}
-	if _, err := exec.LookPath("sudo"); err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "sudo binary not found on host"})
-		return
+	sudoBin := findRealSudoBinary()
+	if sudoBin == "" {
+		return false, "", "sudo binary not found on host"
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var cmd *exec.Cmd
 	if pw != "" {
-		cmd = exec.CommandContext(ctx, "sudo", "-S", "-k", "-p", "", "id")
+		cmd = exec.CommandContext(tctx, sudoBin, "-S", "-k", "-p", "", "id")
 		cmd.Stdin = strings.NewReader(pw + "\n")
 	} else {
-		cmd = exec.CommandContext(ctx, "sudo", "-n", "id")
+		cmd = exec.CommandContext(tctx, sudoBin, "-n", "id")
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -507,13 +507,131 @@ func (s *Server) testSudoPassword(w http.ResponseWriter, r *http.Request) {
 		} else if strings.Contains(strings.ToLower(msg), "incorrect password") || strings.Contains(strings.ToLower(msg), "try again") {
 			msg = "Incorrect sudo password"
 		}
-		writeJSON(w, 200, map[string]any{"ok": false, "error": msg})
+		return false, "", msg
+	}
+	return true, strings.TrimSpace(string(out)), ""
+}
+
+// syncSudoHelper writes a 0700 SUDO_ASKPASS script + PATH-prepended sudo wrapper inside
+// <dataDir>/bin when a sudo password is saved, so all agents and tools (Bash, shell_*,
+// toolkit installers, custom tools, Strix) can execute sudo commands without exposing the
+// password in environment variables or LLM prompts.
+func (s *Server) syncSudoFromDB() {
+	if s == nil || s.m == nil || runtime.GOOS == "windows" || s.m.dir == "" {
 		return
+	}
+	pw := s.savedSudoPassword()
+	binDir := filepath.Join(s.m.dir, "bin")
+	askpassPath := filepath.Join(binDir, "askpass")
+	wrapperPath := filepath.Join(binDir, "sudo")
+	if strings.TrimSpace(pw) == "" {
+		_ = os.Remove(askpassPath)
+		_ = os.Remove(wrapperPath)
+		_ = os.Unsetenv("SUDO_ASKPASS")
+		return
+	}
+	realSudo := findRealSudoBinary()
+	if realSudo == "" {
+		return
+	}
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		log.Printf("[sudo] mkdir %s: %v", binDir, err)
+		return
+	}
+	escaped := strings.ReplaceAll(pw, `'`, `'\''`)
+	askScript := fmt.Sprintf("#!/usr/bin/env sh\nprintf '%%s\\n' '%s'\n", escaped)
+	if err := os.WriteFile(askpassPath, []byte(askScript), 0o700); err != nil {
+		log.Printf("[sudo] write askpass: %v", err)
+		return
+	}
+	wrapperScript := fmt.Sprintf(`#!/usr/bin/env sh
+REAL_SUDO=%q
+has_stdin=0
+use_askpass=1
+for a in "$@"; do
+  case "$a" in
+    -S|-k|-h|-V|--help|--version) has_stdin=1 ;;
+  esac
+done
+if [ "$has_stdin" -eq 1 ]; then
+  exec "$REAL_SUDO" "$@"
+fi
+if [ "$use_askpass" -eq 1 ] && [ -x "${SUDO_ASKPASS:-}" ]; then
+  filtered=""
+  # Strip -n when operator explicitly configured askpass so non-interactive checks & apt/tools succeed.
+  exec "$REAL_SUDO" -A "$@"
+fi
+exec "$REAL_SUDO" "$@"
+`, realSudo)
+	// Build argument-safe wrapper that strips -n cleanly via positional shift when askpass is active.
+	wrapperScript = fmt.Sprintf(`#!/usr/bin/env sh
+REAL_SUDO=%q
+for a in "$@"; do
+  case "$a" in
+    -S|-k|-h|-V|--help|--version) exec "$REAL_SUDO" "$@" ;;
+  esac
+done
+if [ -x "${SUDO_ASKPASS:-}" ]; then
+  set -- -A "$@"
+  out_args=""
+  n=0
+  for a in "$@"; do
+    if [ "$a" = "-n" ] && [ "$n" -gt 0 ]; then
+      continue
+    fi
+    n=$((n+1))
+  done
+  # Filter -n cleanly while preserving exact quoting via "$@" reconstruction.
+  i=0
+  total=$#
+  while [ "$i" -lt "$total" ]; do
+    arg="$1"
+    shift
+    i=$((i+1))
+    if [ "$arg" != "-n" ]; then
+      set -- "$@" "$arg"
+    fi
+  done
+  exec "$REAL_SUDO" "$@"
+fi
+exec "$REAL_SUDO" "$@"
+`, realSudo)
+	if err := os.WriteFile(wrapperPath, []byte(wrapperScript), 0o755); err != nil {
+		log.Printf("[sudo] write wrapper: %v", err)
+		return
+	}
+	_ = os.Setenv("SUDO_ASKPASS", askpassPath)
+	curPath := os.Getenv("PATH")
+	if !strings.Contains(curPath, binDir) {
+		_ = os.Setenv("PATH", binDir+":"+curPath)
+	}
+}
+
+func (s *Server) testSudoPassword(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var req struct {
+		SudoPassword string `json:"sudo_password"`
+	}
+	_ = decode(w, r, &req)
+	pw := req.SudoPassword
+	if pw == "" {
+		pw = s.savedSudoPassword()
+	}
+	ok, user, errMsg := validateSudoPassword(r.Context(), pw)
+	if !ok {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": errMsg})
+		return
+	}
+	msg := "Sudo credentials verified"
+	if user == "root" {
+		msg = "Running as root (no sudo password required)"
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok":      true,
-		"user":    strings.TrimSpace(string(out)),
-		"message": "Sudo credentials verified",
+		"user":    user,
+		"message": msg,
 	})
 }
 

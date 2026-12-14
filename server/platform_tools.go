@@ -28,6 +28,7 @@ func (s *Server) platformTools() []actool.CoreTool {
 		s.toolUpdateMCP(),
 		s.toolDeleteAssetsByHost(),
 		s.toolEnsureToolkit(),
+		s.toolSudoConfig(),
 	}
 }
 
@@ -38,6 +39,7 @@ var platformToolKeys = []string{
 	"create_mcp", "update_mcp",
 	"delete_assets_by_host",
 	"ensure_toolkit",
+	"sudo_config",
 }
 
 // ---- assets ----
@@ -428,5 +430,79 @@ func (s *Server) toolEnsureToolkit() actool.CoreTool {
 			}
 			b, _ := json.MarshalIndent(rep, "", "  ")
 			return actool.Text(string(b)), nil
+		})
+}
+
+func (s *Server) toolSudoConfig() actool.CoreTool {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"action": map[string]any{
+				"type":        "string",
+				"enum":        []string{"status", "set", "test", "clear"},
+				"description": "status (check if configured & valid), set (validate and save encrypted sudo password), test (verify saved or provided password), clear (remove saved password).",
+			},
+			"password": map[string]any{
+				"type":        "string",
+				"description": "Sudo password when action is 'set' (or optional override for 'test'). Never echoed back.",
+			},
+		},
+	}
+	return wrTool("sudo_config",
+		"Check, test, configure (save encrypted), or clear the Linux/WSL sudo password in System Settings so all agents and tools can run privileged commands.",
+		schema,
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var req struct {
+				Action   string `json:"action"`
+				Password string `json:"password"`
+			}
+			_ = json.Unmarshal(in, &req)
+			action := strings.ToLower(strings.TrimSpace(req.Action))
+			if action == "" {
+				action = "status"
+			}
+			switch action {
+			case "set":
+				if req.Password == "" {
+					return actool.Errorf("password is required for action 'set'"), nil
+				}
+				ok, user, errMsg := validateSudoPassword(ctx, req.Password)
+				if !ok {
+					return actool.Errorf(fmt.Sprintf("sudo password validation failed: %s", errMsg)), nil
+				}
+				if err := s.m.pg.SetSetting(settingSudoPassword, req.Password); err != nil {
+					return actool.Errorf(fmt.Sprintf("failed to save sudo password: %v", err)), nil
+				}
+				s.syncSudoFromDB()
+				out, _ := json.Marshal(map[string]any{
+					"configured": true,
+					"valid":      true,
+					"user":       user,
+					"message":    "Sudo password validated, encrypted at rest, and enabled for all agents and tools.",
+				})
+				return actool.Text(string(out)), nil
+			case "clear":
+				if err := s.m.pg.SetSetting(settingSudoPassword, ""); err != nil {
+					return actool.Errorf(fmt.Sprintf("failed to clear sudo password: %v", err)), nil
+				}
+				s.syncSudoFromDB()
+				return actool.Text(`{"configured":false,"valid":false,"message":"Saved sudo password cleared."}`), nil
+			case "test", "status":
+				pw := req.Password
+				saved := strings.TrimSpace(s.savedSudoPassword()) != ""
+				if pw == "" {
+					pw = s.savedSudoPassword()
+				}
+				ok, user, errMsg := validateSudoPassword(ctx, pw)
+				out, _ := json.Marshal(map[string]any{
+					"configured": saved,
+					"valid":      ok,
+					"user":       user,
+					"error":      errMsg,
+				})
+				return actool.Text(string(out)), nil
+			default:
+				return actool.Errorf(fmt.Sprintf("unknown action %q (expected status|set|test|clear)", action)), nil
+			}
 		})
 }
