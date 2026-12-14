@@ -245,6 +245,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 	return wrTool("spawn_task",
 		"Create a subtask and start its exploration engine; returns task_id. Use it to spin one piece of work (e.g. a challenge/a goal) off into an independent task. parent_ref is optional: set the parent task id of the current orchestration to link parent and child.",
 		objSchema(map[string]any{
+			"name":                   strParam("optional: short recognizable task name"),
 			"description":            strParam("task description (short title)"),
 			"goal":                   strParam("task goal (what to achieve)"),
 			"parent_ref":             strParam("optional: parent task id (for parent-child linking)"),
@@ -260,6 +261,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 		}, "description", "goal"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
+				Name                 string          `json:"name"`
 				Description          string          `json:"description"`
 				Goal                 string          `json:"goal"`
 				ParentRef            string          `json:"parent_ref"`
@@ -341,6 +343,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			}
 			companyIDs := s.resolveSpawnCompanyIDs(db.OwnerUserIDFromContext(ctx), a.CompanyIDs, a.Company, a.ParentRef, a.Description+" "+a.Goal)
 			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
+				Name:                 strings.TrimSpace(a.Name),
 				CompanyIDs:           companyIDs,
 				SourceTaskIDs:        sourceIDs,
 				LLMProfileIDs:        llmIDs,
