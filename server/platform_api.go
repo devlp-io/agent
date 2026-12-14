@@ -86,7 +86,11 @@ func (s *Server) systemToolkitInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	report, logs := EnsureToolkitWithSudo(req.Tools, req.SudoPassword)
+	sudoPw := req.SudoPassword
+	if strings.TrimSpace(sudoPw) == "" {
+		sudoPw = s.savedSudoPassword()
+	}
+	report, logs := EnsureToolkitWithSudo(req.Tools, sudoPw)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report": report,
 		"logs":   logs,

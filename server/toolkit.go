@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 )
+
+const settingSudoPassword = "sudo_password"
 
 // ToolkitItem defines a core authorized security-assessment CLI tool or wordlist asset.
 type ToolkitItem struct {
@@ -447,6 +450,71 @@ func installMetasploitOmnibus(sudoPassword string, addLog func(string, ...any)) 
 		return
 	}
 	addLog("[toolkit] installed msfconsole via Rapid7 omnibus installer")
+}
+
+func (s *Server) savedSudoPassword() string {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return ""
+	}
+	v, ok, err := s.m.pg.GetSetting(settingSudoPassword)
+	if err != nil || !ok {
+		return ""
+	}
+	return v
+}
+
+func (s *Server) testSudoPassword(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var req struct {
+		SudoPassword string `json:"sudo_password"`
+	}
+	_ = decode(w, r, &req)
+	pw := req.SudoPassword
+	if pw == "" {
+		pw = s.savedSudoPassword()
+	}
+	if runtime.GOOS == "windows" {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "sudo validation requires Linux / WSL host"})
+		return
+	}
+	if os.Geteuid() == 0 {
+		writeJSON(w, 200, map[string]any{"ok": true, "user": "root", "message": "Running as root (no sudo password required)"})
+		return
+	}
+	if _, err := exec.LookPath("sudo"); err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "sudo binary not found on host"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var cmd *exec.Cmd
+	if pw != "" {
+		cmd = exec.CommandContext(ctx, "sudo", "-S", "-k", "-p", "", "id")
+		cmd.Stdin = strings.NewReader(pw + "\n")
+	} else {
+		cmd = exec.CommandContext(ctx, "sudo", "-n", "id")
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		if pw == "" {
+			msg = "No sudo password configured and passwordless sudo is not enabled"
+		} else if strings.Contains(strings.ToLower(msg), "incorrect password") || strings.Contains(strings.ToLower(msg), "try again") {
+			msg = "Incorrect sudo password"
+		}
+		writeJSON(w, 200, map[string]any{"ok": false, "error": msg})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":      true,
+		"user":    strings.TrimSpace(string(out)),
+		"message": "Sudo credentials verified",
+	})
 }
 
 func runToolkitInstall(addLog func(string, ...any), bin string, args ...string) {

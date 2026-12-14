@@ -1024,6 +1024,10 @@ export const api = {
     tavily_search_api_key?: string;
     keenable_search_api_key?: string;
   }) => post<{ ok: boolean; error?: string; count?: number; backend?: string }>(`/settings/web-search/test`, patch),
+  testSudoPassword: (sudoPassword?: string) =>
+    post<{ ok: boolean; user?: string; message?: string; error?: string }>(`/settings/sudo/test`, {
+      sudo_password: sudoPassword ?? "",
+    }),
 
   // ---- Vulnerability IM push ----
   // Channels are multi-instance resources (several bots of the same kind, each with its own

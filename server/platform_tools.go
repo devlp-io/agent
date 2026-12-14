@@ -422,7 +422,7 @@ func (s *Server) toolEnsureToolkit() actool.CoreTool {
 			_ = json.Unmarshal(in, &req)
 			var rep map[string]any
 			if req.Install {
-				rep = EnsureToolkitSync(req.Tools)
+				rep, _ = EnsureToolkitWithSudo(req.Tools, s.savedSudoPassword())
 			} else {
 				rep = ToolkitStatusReport()
 			}

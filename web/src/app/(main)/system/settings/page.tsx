@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { CpuIcon, FlaskConicalIcon, KeyboardIcon, RadioTowerIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
+import { CpuIcon, FlaskConicalIcon, KeyRoundIcon, KeyboardIcon, RadioTowerIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,11 @@ export default function SystemSettingsPage() {
   const [saving, setSaving] = React.useState(false);
   const [savingKey, setSavingKey] = React.useState(false);
   const [pyInterp, setPyInterp] = React.useState("");
+  const [sudoPasswordSet, setSudoPasswordSet] = React.useState(false);
+  const [sudoPasswordInput, setSudoPasswordInput] = React.useState("");
+  const [savingSudo, setSavingSudo] = React.useState(false);
+  const [testingSudo, setTestingSudo] = React.useState(false);
+  const [sudoTestResult, setSudoTestResult] = React.useState<{ ok: boolean; text: string } | null>(null);
   const [workers, setWorkers] = React.useState("3");
   const [savingWorkers, setSavingWorkers] = React.useState(false);
   // Operation constraint injection scope (both on by default).
@@ -72,6 +77,7 @@ export default function SystemSettingsPage() {
     setProxyInput(s.web_search_proxy ?? "");
     setGlobalProxyInput(s.global_proxy ?? "");
     setPyInterp(s.python_interpreter ?? "");
+    setSudoPasswordSet(!!s.sudo_password_set);
     setWorkers(String(s.workers ?? 3));
     setInjectPlanner(s.constraints_inject_planner !== false);
     setInjectWorker(s.constraints_inject_worker !== false);
@@ -771,6 +777,111 @@ export default function SystemSettingsPage() {
                 {t("Save")}
               </Button>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <KeyRoundIcon className="size-4" />
+              Sudo Password (Linux / WSL)
+              {sudoPasswordSet && <span className="ml-1 text-xs font-normal text-emerald-500">Configured</span>}
+            </CardTitle>
+            <CardDescription>
+              Encrypted at rest and used automatically by toolkit installers and privileged system operations that require sudo.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="password"
+                autoComplete="new-password"
+                className="min-w-48 flex-1 font-mono text-sm"
+                placeholder={sudoPasswordSet ? "Configured (enter new password to replace)" : "Enter sudo password"}
+                value={sudoPasswordInput}
+                disabled={!loaded || savingSudo || testingSudo}
+                onChange={(e) => {
+                  setSudoPasswordInput(e.target.value);
+                  setSudoTestResult(null);
+                }}
+              />
+              <Button
+                type="button"
+                onClick={() => {
+                  setSavingSudo(true);
+                  api
+                    .setSettings({ sudo_password: sudoPasswordInput })
+                    .then((s) => {
+                      apply(s);
+                      setSudoPasswordInput("");
+                      setSudoTestResult(null);
+                      toast.success("Saved sudo password");
+                    })
+                    .catch((e) => toast.error(t("Save failed: {error}", { error: (e as Error).message })))
+                    .finally(() => setSavingSudo(false));
+                }}
+                disabled={!loaded || savingSudo || sudoPasswordInput === ""}
+              >
+                {t("Save")}
+              </Button>
+              {sudoPasswordSet && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setSavingSudo(true);
+                    api
+                      .setSettings({ sudo_password: "" })
+                      .then((s) => {
+                        apply(s);
+                        setSudoPasswordInput("");
+                        setSudoTestResult(null);
+                        toast.success("Cleared saved sudo password");
+                      })
+                      .catch((e) => toast.error(t("Save failed: {error}", { error: (e as Error).message })))
+                      .finally(() => setSavingSudo(false));
+                  }}
+                  disabled={!loaded || savingSudo}
+                >
+                  Clear
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setTestingSudo(true);
+                  setSudoTestResult(null);
+                  api
+                    .testSudoPassword(sudoPasswordInput || undefined)
+                    .then((r) => {
+                      if (r.ok) {
+                        const msg = r.user ? `${r.message ?? "Sudo valid"} (${r.user})` : (r.message ?? "Sudo valid");
+                        setSudoTestResult({ ok: true, text: msg });
+                        toast.success(msg);
+                      } else {
+                        const errMsg = r.error ?? "Sudo validation failed";
+                        setSudoTestResult({ ok: false, text: errMsg });
+                        toast.error(errMsg);
+                      }
+                    })
+                    .catch((e) => {
+                      const errMsg = (e as Error).message;
+                      setSudoTestResult({ ok: false, text: errMsg });
+                      toast.error(errMsg);
+                    })
+                    .finally(() => setTestingSudo(false));
+                }}
+                disabled={!loaded || testingSudo || (!sudoPasswordSet && sudoPasswordInput === "")}
+              >
+                {testingSudo ? t("Testing…") : "Test sudo"}
+              </Button>
+            </div>
+            {sudoTestResult && (
+              <p className={sudoTestResult.ok ? "text-xs text-emerald-500" : "text-xs text-destructive"}>
+                {sudoTestResult.text}
+              </p>
+            )}
           </CardContent>
         </Card>
 
