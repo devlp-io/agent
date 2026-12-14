@@ -1064,8 +1064,12 @@ export const api = {
     post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/stop`, { package_name }),
   androidClear: (serial: string, package_name: string) =>
     post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/clear`, { package_name }),
-  androidScreenshotUrl: (serial: string, ts: number) =>
-    `${API_BASE}/api/android/devices/${encodeURIComponent(serial)}/screenshot?t=${ts}`,
+  androidScreenshotUrl: (serial: string, ts: number) => {
+    const tok = getToken();
+    return `${API_BASE}/api/android/devices/${encodeURIComponent(serial)}/screenshot?t=${ts}${tok ? `&token=${encodeURIComponent(tok)}` : ""}`;
+  },
+  androidPinPort: (serial: string) =>
+    post<{ ok: boolean; target?: string; output: string }>(`/android/devices/${encodeURIComponent(serial)}/pin-port`, {}),
   androidInput: (
     serial: string,
     payload: { action: "tap" | "swipe" | "text" | "keyevent"; x?: number; y?: number; x2?: number; y2?: number; duration_ms?: number; text?: string; keycode?: string },

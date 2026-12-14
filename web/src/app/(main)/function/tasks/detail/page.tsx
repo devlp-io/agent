@@ -479,7 +479,7 @@ function TaskDetailInner() {
           <ReportTab taskId={id} />
         </TabsContent>
         <TabsContent value="device" className="mt-0">
-          <AndroidDeviceWorkspace apkFiles={task.apk_files} />
+          <AndroidDeviceWorkspace taskId={id} apkFiles={task.apk_files} />
         </TabsContent>
       </div>
     </Tabs>

@@ -127,6 +127,14 @@ func TestAndroidRoutesAndTools(t *testing.T) {
 		t.Fatalf("POST frida/run invalid pkg status = %d, want 400", rec.Code)
 	}
 
+	// POST /api/android/devices/{serial}/pin-port with invalid serial must return 400.
+	req = httptest.NewRequest(http.MethodPost, "/api/android/devices/bad;serial/pin-port", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST pin-port invalid serial status = %d, want 400", rec.Code)
+	}
+
 	// Verify agent tools are defined and seeded to operational agents.
 	if s.toolAndroidDevice() == nil || s.toolAndroidFrida() == nil {
 		t.Fatalf("expected toolAndroidDevice and toolAndroidFrida to be non-nil")

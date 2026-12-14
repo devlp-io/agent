@@ -27,7 +27,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { AndroidLiveBroadcast } from "@/components/android-live-broadcast";
 import { api } from "@/lib/api";
 
 type AndroidDevice = {
@@ -44,7 +46,7 @@ type AndroidDevice = {
   transport?: string;
 };
 
-export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
+export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; apkFiles?: string[] }) {
   const [devices, setDevices] = React.useState<AndroidDevice[]>([]);
   const [selectedSerial, setSelectedSerial] = React.useState("");
   const [adbAvailable, setAdbAvailable] = React.useState(true);
@@ -60,6 +62,7 @@ export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
   // Live screen & interaction
   const [liveScreen, setLiveScreen] = React.useState(false);
   const [screenTick, setScreenTick] = React.useState(() => Date.now());
+  const [rightTab, setRightTab] = React.useState<"broadcast" | "tools">("broadcast");
   const [inputText, setInputText] = React.useState("");
   const imgRef = React.useRef<HTMLImageElement>(null);
 
@@ -138,7 +141,9 @@ export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
     if (!activeDevice || activeDevice.state !== "device" || !imgRef.current) return;
     const rect = imgRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const [w, h] = parseScreenDims(activeDevice.screen_size);
+    const [fallbackW, fallbackH] = parseScreenDims(activeDevice.screen_size);
+    const w = imgRef.current.naturalWidth || fallbackW;
+    const h = imgRef.current.naturalHeight || fallbackH;
     const x = Math.round(((e.clientX - rect.left) / rect.width) * w);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * h);
     try {
@@ -335,6 +340,21 @@ export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
                   </Button>
                   <Button
                     size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      try {
+                        const r = await api.androidPinPort(activeDevice.serial);
+                        toast.success(r.target ? `Pinned ADB to ${r.target}` : r.output);
+                        await loadDevices();
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      }
+                    }}
+                  >
+                    <WifiIcon className="size-3.5" /> Pin :5555
+                  </Button>
+                  <Button
+                    size="sm"
                     variant="ghost"
                     onClick={async () => {
                       await api.androidDisconnect(activeDevice.serial);
@@ -350,13 +370,20 @@ export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
         </CardContent>
       </Card>
 
-      {/* Interactive Device Screen + App/Frida/Logcat Controls */}
-      {activeDevice && activeDevice.state === "device" && (
-        <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
-          {/* Live Interactive Phone Screen */}
-          <Card className="h-fit">
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
+      {/* Side-by-Side Live Mobile Screen + Visual Operations Broadcast / App & Frida Controls */}
+      <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
+        {/* Left: Real Live Interactive Mobile Screen */}
+        <Card className="h-fit">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <div>
               <CardTitle className="text-sm font-semibold">Live Screen (Click to Tap)</CardTitle>
+              <CardDescription className="text-[11px]">
+                {activeDevice && activeDevice.state === "device"
+                  ? `${activeDevice.model || activeDevice.serial} · ${activeDevice.screen_size || "ready"}`
+                  : "Connect Wireless Debugging above to stream & interact live"}
+              </CardDescription>
+            </div>
+            {activeDevice && activeDevice.state === "device" && (
               <div className="flex items-center gap-1.5">
                 <Button size="sm" variant={liveScreen ? "default" : "outline"} onClick={() => setLiveScreen((v) => !v)}>
                   {liveScreen ? "Live On" : "Live Off"}
@@ -365,78 +392,119 @@ export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
                   <RefreshCwIcon className="size-3.5" />
                 </Button>
               </div>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2">
-              <div className="relative flex justify-center overflow-hidden rounded-lg border bg-black/80">
-                <img
-                  ref={imgRef}
-                  src={api.androidScreenshotUrl(activeDevice.serial, screenTick)}
-                  alt="Android Device Screen"
-                  onClick={(e) => void handleScreenClick(e)}
-                  className="max-h-[480px] w-auto cursor-crosshair object-contain select-none"
-                />
+            )}
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            {activeDevice && activeDevice.state === "device" ? (
+              <>
+                <div className="relative flex justify-center overflow-hidden rounded-lg border bg-black/85">
+                  <img
+                    ref={imgRef}
+                    src={api.androidScreenshotUrl(activeDevice.serial, screenTick)}
+                    alt="Android Device Screen"
+                    onClick={(e) => void handleScreenClick(e)}
+                    className="max-h-[500px] w-auto cursor-crosshair object-contain select-none"
+                  />
+                </div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void api.androidInput(activeDevice.serial, { action: "keyevent", keycode: "4" }).then(() => setTimeout(() => setScreenTick(Date.now()), 300))}
+                  >
+                    <ArrowLeftIcon className="size-3.5" /> Back
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void api.androidInput(activeDevice.serial, { action: "keyevent", keycode: "3" }).then(() => setTimeout(() => setScreenTick(Date.now()), 300))}
+                  >
+                    <HomeIcon className="size-3.5" /> Home
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const [fw, fh] = parseScreenDims(activeDevice.screen_size);
+                      const w = imgRef.current?.naturalWidth || fw;
+                      const h = imgRef.current?.naturalHeight || fh;
+                      void api.androidInput(activeDevice.serial, { action: "swipe", x: Math.round(w / 2), y: Math.round(h * 0.75), x2: Math.round(w / 2), y2: Math.round(h * 0.25) }).then(() => setTimeout(() => setScreenTick(Date.now()), 350));
+                    }}
+                  >
+                    Scroll Down
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const [fw, fh] = parseScreenDims(activeDevice.screen_size);
+                      const w = imgRef.current?.naturalWidth || fw;
+                      const h = imgRef.current?.naturalHeight || fh;
+                      void api.androidInput(activeDevice.serial, { action: "swipe", x: Math.round(w / 2), y: Math.round(h * 0.3), x2: Math.round(w / 2), y2: Math.round(h * 0.8) }).then(() => setTimeout(() => setScreenTick(Date.now()), 350));
+                    }}
+                  >
+                    Scroll Up
+                  </Button>
+                </div>
+                <div className="flex gap-1.5">
+                  <Input
+                    placeholder="Type text on device..."
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    className="text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    disabled={!inputText}
+                    onClick={async () => {
+                      await api.androidInput(activeDevice.serial, { action: "text", text: inputText });
+                      setInputText("");
+                      setTimeout(() => setScreenTick(Date.now()), 350);
+                    }}
+                  >
+                    Send
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <div className="flex h-[420px] flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/15 p-6 text-center">
+                <SmartphoneIcon className="size-10 text-muted-foreground/60" />
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">No Active ADB Screen</p>
+                  <p className="text-xs text-muted-foreground">
+                    Enter the current IP:Port from Phone Settings → Developer options → Wireless debugging in Step 2 above, then click Connect.
+                  </p>
+                </div>
               </div>
-              <div className="flex flex-wrap justify-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void api.androidInput(activeDevice.serial, { action: "keyevent", keycode: "4" }).then(() => setTimeout(() => setScreenTick(Date.now()), 300))}
-                >
-                  <ArrowLeftIcon className="size-3.5" /> Back
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void api.androidInput(activeDevice.serial, { action: "keyevent", keycode: "3" }).then(() => setTimeout(() => setScreenTick(Date.now()), 300))}
-                >
-                  <HomeIcon className="size-3.5" /> Home
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const [w, h] = parseScreenDims(activeDevice.screen_size);
-                    void api.androidInput(activeDevice.serial, { action: "swipe", x: w / 2, y: Math.round(h * 0.75), x2: w / 2, y2: Math.round(h * 0.25) }).then(() => setTimeout(() => setScreenTick(Date.now()), 350));
-                  }}
-                >
-                  Scroll Down
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const [w, h] = parseScreenDims(activeDevice.screen_size);
-                    void api.androidInput(activeDevice.serial, { action: "swipe", x: w / 2, y: Math.round(h * 0.3), x2: w / 2, y2: Math.round(h * 0.8) }).then(() => setTimeout(() => setScreenTick(Date.now()), 350));
-                  }}
-                >
-                  Scroll Up
-                </Button>
-              </div>
-              <div className="flex gap-1.5">
-                <Input
-                  placeholder="Type text on device..."
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  className="text-xs"
-                />
-                <Button
-                  size="sm"
-                  disabled={!inputText}
-                  onClick={async () => {
-                    await api.androidInput(activeDevice.serial, { action: "text", text: inputText });
-                    setInputText("");
-                    setTimeout(() => setScreenTick(Date.now()), 350);
-                  }}
-                >
-                  Send
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+            )}
+          </CardContent>
+        </Card>
 
-          {/* Right Panel: Install / Launch / Frida / Logcat */}
-          <div className="flex flex-col gap-4">
-            <Card>
+        {/* Right: Visual Broadcast (Default) + App/Frida/Logcat Controls */}
+        <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as "broadcast" | "tools")} className="flex flex-col gap-3">
+          <TabsList className="w-fit">
+            <TabsTrigger value="broadcast" className="gap-1.5 text-xs">
+              <RadioIcon className="size-3.5" /> Visual Broadcast (Agents · Hints · Facts · Goals · Vulns)
+            </TabsTrigger>
+            <TabsTrigger value="tools" className="gap-1.5 text-xs">
+              <PackageIcon className="size-3.5" /> App Control · APK Install · Frida · Logcat
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="broadcast" className="mt-0 flex-1">
+            <AndroidLiveBroadcast taskId={taskId} />
+          </TabsContent>
+
+          <TabsContent value="tools" className="mt-0 flex flex-col gap-4">
+            {!activeDevice || activeDevice.state !== "device" ? (
+              <Card>
+                <CardContent className="py-8 text-center text-xs text-muted-foreground">
+                  Connect an Android device above to install APKs, launch/stop packages, run Frida hooks, and view Logcat.
+                </CardContent>
+              </Card>
+            ) : (
+              <>
+                <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-sm font-semibold">
                   <PackageIcon className="size-4" /> App Control & APK Install
@@ -627,9 +695,11 @@ export function AndroidDeviceWorkspace({ apkFiles }: { apkFiles?: string[] }) {
                 </CardContent>
               )}
             </Card>
-          </div>
-        </div>
-      )}
+              </>
+            )}
+          </TabsContent>
+        </Tabs>
+      </div>
     </div>
   );
 }

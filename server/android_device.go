@@ -192,7 +192,7 @@ func listAndroidDevices(ctx context.Context) ([]androidDeviceInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("adb devices: %v (%s)", err, strings.TrimSpace(out))
 	}
-	var devices []androidDeviceInfo
+	devices := make([]androidDeviceInfo, 0)
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -275,6 +275,7 @@ func (s *Server) registerAndroidRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/android/devices/{serial}/ui-tree", s.androidUITree)
 	mux.HandleFunc("GET /api/android/devices/{serial}/logcat", s.androidLogcat)
 	mux.HandleFunc("POST /api/android/devices/{serial}/proxy", s.androidSetProxy)
+	mux.HandleFunc("POST /api/android/devices/{serial}/pin-port", s.androidPinPort)
 	mux.HandleFunc("POST /api/android/devices/{serial}/frida/setup", s.androidFridaSetup)
 	mux.HandleFunc("GET /api/android/devices/{serial}/frida/ps", s.androidFridaPS)
 	mux.HandleFunc("POST /api/android/devices/{serial}/frida/run", s.androidFridaRun)
@@ -763,6 +764,28 @@ func (s *Server) androidSetProxy(w http.ResponseWriter, r *http.Request) {
 	_, _ = runADB(r.Context(), 8*time.Second, "-s", serial, "shell", "settings", "put", "global", "http_proxy", ":0")
 	_, _ = runADB(r.Context(), 8*time.Second, "-s", serial, "reverse", "--remove-all")
 	writeJSON(w, 200, map[string]any{"ok": true, "proxy": "disabled"})
+}
+
+func (s *Server) androidPinPort(w http.ResponseWriter, r *http.Request) {
+	serial, ok := checkSerial(w, r)
+	if !ok {
+		return
+	}
+	out, err := runADB(r.Context(), 10*time.Second, "-s", serial, "tcpip", "5555")
+	if err != nil {
+		writeErr(w, 400, "adb tcpip 5555 failed: "+strings.TrimSpace(out))
+		return
+	}
+	target := ""
+	if idx := strings.LastIndex(serial, ":"); idx > 0 {
+		ip := serial[:idx]
+		target = ip + ":5555"
+		time.Sleep(1500 * time.Millisecond)
+		if cOut, cErr := runADB(r.Context(), 10*time.Second, "connect", target); cErr == nil {
+			out = strings.TrimSpace(out) + "\n" + strings.TrimSpace(cOut)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "target": target, "output": strings.TrimSpace(out)})
 }
 
 func mapAndroidABIToFrida(abi string) string {
