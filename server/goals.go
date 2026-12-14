@@ -44,6 +44,10 @@ func (s *Server) startTaskEngine(t *Task) {
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
 		return
 	}
+	if t.EngineType == "strix_app" {
+		s.startStrixTaskEngine(ctx, t)
+		return
+	}
 	s.engine.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
 		Summary: "round 0 goal decomposition"})
 	goals := s.createGoals(ctx, t, func(r db.Activity) {
@@ -78,6 +82,9 @@ func (s *Server) occupiesConcurrencySlot(t *Task) bool {
 	// during the drain window could over-admit if deletion later aborts and the
 	// persisted running task is restored.
 	if s.engine.IsDeleting(t.ID) {
+		return true
+	}
+	if t.EngineType == "strix_app" && s.strix != nil && s.strix.IsRunning(t.ID) {
 		return true
 	}
 	return !s.engine.IsPaused(t.ID) && (s.engine.ReadyFor(t) || s.engine.ActiveLLMCalls(t.ID) > 0)

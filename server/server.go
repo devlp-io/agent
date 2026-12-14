@@ -164,6 +164,7 @@ type Server struct {
 	archiveStore    *archivestore.Store
 	archiveStoreErr error
 	side            *sideQuestionState
+	strix           *strixRunnerManager
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -324,6 +325,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
+	s.initStrix()
 	return s
 }
 
@@ -1791,6 +1793,10 @@ type createTaskReq struct {
 	// Credentials: test accounts declared at creation (#3). An empty password means
 	// "agent generates": the agent registers that account and records it back.
 	Credentials []taskCredentialReq `json:"credentials,omitempty"`
+	// EngineType selects "web" (default SOM-SCAN engine) or "strix_app" (Strix APK/App engine).
+	EngineType string `json:"engine_type,omitempty"`
+	// APKFiles carries staged/uploaded APK or app archive paths attached during creation.
+	APKFiles []string `json:"apk_files,omitempty"`
 }
 
 type taskCredentialReq struct {
@@ -1816,7 +1822,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := goalGateCheck(req.Goal); err != nil {
+	if db.NormalizeEngineType(req.EngineType) == "strix_app" && len(req.APKFiles) > 0 {
+		if len(strings.TrimSpace(req.Goal)) < 10 {
+			writeErr(w, 400, "goal is too short (min 10 chars)")
+			return
+		}
+	} else if err := goalGateCheck(req.Goal); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -1866,6 +1877,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		InterceptRules:  interceptRules,
 		LLMRotate:       req.LLMRotate,
 		TargetGate:      req.TargetGate,
+		EngineType:      db.NormalizeEngineType(req.EngineType),
+		APKFiles:        req.APKFiles,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {

@@ -24,8 +24,10 @@ import {
   ChevronRightIcon,
   EyeIcon,
   FolderInputIcon,
+  GlobeIcon,
   GripVerticalIcon,
   Loader2Icon,
+  PackageIcon,
   PaperclipIcon,
   PauseIcon,
   PencilIcon,
@@ -37,6 +39,7 @@ import {
   SaveIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  SmartphoneIcon,
   StarIcon,
   TagsIcon,
   Trash2Icon,
@@ -1268,7 +1271,14 @@ const TaskRow = React.memo(function TaskRow({
         {task.goal}
       </TableCell>
       <TableCell>
-        <StatusBadge domain="task" value={task.status} dot />
+        <div className="flex items-center gap-1.5">
+          <StatusBadge domain="task" value={task.status} dot />
+          {task.engine_type === "strix_app" && (
+            <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-medium">
+              APK · Strix
+            </Badge>
+          )}
+        </div>
       </TableCell>
       <TableCell className="text-muted-foreground text-center text-xs tabular-nums">
         {typeof task.goals_total === "number" && task.goals_total > 0 ? (
@@ -3187,11 +3197,15 @@ function CreateTaskSheet({
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // asset coverage feature; on by default. Off = no coverage computed/displayed, no scope accumulation, scope-related tools hidden (company links unaffected)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // task-level asset intercept rules (this task only, never entering the global table)
   const [credentials, setCredentials] = React.useState<TaskCredentialInput[]>([]); // test accounts declared at creation (#3); an empty password = the agent registers that account and records it
+  const [engineType, setEngineType] = React.useState<"web" | "strix_app">("web");
+  const [apkUploads, setApkUploads] = React.useState<ChatAttachment[]>([]);
+  const [apkUploading, setApkUploading] = React.useState(false);
   // Method 1, file upload: files are staged under drafts/<draftId>/uploads/ before the task is created, and their absolute paths are appended to the description.
   const [uploading, setUploading] = React.useState(false);
   const [uploadCount, setUploadCount] = React.useState(0);
   const draftIdRef = React.useRef<string>("");
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const apkInputRef = React.useRef<HTMLInputElement>(null);
   const sheetContentRef = React.useRef<HTMLDivElement>(null);
 
   // load LLM profiles once for the create-task profile picker.
@@ -3228,6 +3242,30 @@ function CreateTaskSheet({
     }
   }
 
+  async function pickAPKFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    if (!draftIdRef.current) {
+      draftIdRef.current =
+        globalThis.crypto?.randomUUID?.() ?? `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    }
+    setApkUploading(true);
+    try {
+      const r = await api.chatUpload("staging", draftIdRef.current, Array.from(files));
+      setApkUploads((prev) => [...prev, ...r.attachments]);
+      if (!name.trim() && r.attachments.length > 0) {
+        setName(r.attachments[0].name.replace(/\.(apk|aab|apks|xapk|zip)$/i, "") + " APK Assessment");
+      }
+      if (!description.trim() && r.attachments.length > 0) {
+        setDescription(`Android application pentest on uploaded package(s): ${r.attachments.map((a) => a.name).join(", ")}`);
+      }
+    } catch (e) {
+      toast.error(t("Upload failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setApkUploading(false);
+      if (apkInputRef.current) apkInputRef.current.value = "";
+    }
+  }
+
   async function createTask() {
     if (!description.trim() || !goal.trim()) {
       toast.error(t("Please fill in the description and goal"));
@@ -3260,6 +3298,8 @@ function CreateTaskSheet({
         credentials: credentials
           .map((c) => ({ domain: c.domain.trim(), username: c.username.trim(), password: c.password, note: c.note?.trim() ?? "" }))
           .filter((c) => c.domain !== "" && c.username !== ""),
+        engineType,
+        apkFiles: apkUploads.map((f) => f.abs ?? f.path),
       });
       toast.success(t("Task created"));
       setName("");
@@ -3277,6 +3317,8 @@ function CreateTaskSheet({
       setCoverageEnabled(true);
       setInterceptRules([]);
       setCredentials([]);
+      setEngineType("web");
+      setApkUploads([]);
       setUploadCount(0);
       draftIdRef.current = "";
       setOpen(false);
@@ -3325,6 +3367,91 @@ function CreateTaskSheet({
               }}
               portalContainer={sheetContentRef}
             />
+            <div className="grid gap-2">
+              <Label>Pentesting Engine</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEngineType("web")}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                    engineType === "web"
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-background hover:bg-muted/50 text-muted-foreground",
+                  )}
+                >
+                  <GlobeIcon className="size-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Web Pentester</div>
+                    <div className="truncate text-[11px] opacity-75">SOM-SCAN Planner & Workers</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEngineType("strix_app")}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                    engineType === "strix_app"
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-background hover:bg-muted/50 text-muted-foreground",
+                  )}
+                >
+                  <SmartphoneIcon className="size-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Application / APK</div>
+                    <div className="truncate text-[11px] opacity-75">Strix Autonomous Engine</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+            {engineType === "strix_app" && (
+              <div className="grid gap-2 rounded-lg border border-dashed bg-muted/20 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <Label className="text-xs font-semibold">Upload APK / Application Package</Label>
+                    <p className="text-muted-foreground text-[11px]">
+                      Stage .apk, .aab, .apks, .xapk, or .zip packages for reverse engineering, manifest/secret audit, and API testing.
+                    </p>
+                  </div>
+                  <input
+                    ref={apkInputRef}
+                    type="file"
+                    multiple
+                    accept=".apk,.aab,.apks,.xapk,.zip"
+                    className="hidden"
+                    onChange={(e) => void pickAPKFiles(e.target.files)}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={apkUploading}
+                    onClick={() => apkInputRef.current?.click()}
+                  >
+                    {apkUploading ? <Loader2Icon className="size-3.5 animate-spin" /> : <PackageIcon className="size-3.5" />}
+                    Upload APK
+                  </Button>
+                </div>
+                {apkUploads.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {apkUploads.map((f, idx) => (
+                      <Badge key={`${f.path}-${idx}`} variant="secondary" className="gap-1.5 pr-1 text-xs">
+                        <PackageIcon className="size-3" />
+                        <span className="max-w-48 truncate">{f.name}</span>
+                        <button
+                          type="button"
+                          aria-label="Remove APK"
+                          className="rounded-sm p-0.5 hover:bg-background/60"
+                          onClick={() => setApkUploads((prev) => prev.filter((_, j) => j !== idx))}
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid gap-2">
               <Label htmlFor="name">{t("Name (optional)")}</Label>
               <Input
@@ -3383,7 +3510,22 @@ function CreateTaskSheet({
               </div>
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="goal">{t("Goal")}</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="goal">{t("Goal")}</Label>
+                {engineType === "strix_app" && (
+                  <button
+                    type="button"
+                    className="text-primary text-xs hover:underline"
+                    onClick={() =>
+                      setGoal(
+                        "Decompile and reverse engineer the APK, audit AndroidManifest and components, extract hardcoded secrets/URLs, test backend APIs for auth/IDOR/business logic vulnerabilities, and validate findings with real PoCs.",
+                      )
+                    }
+                  >
+                    Fill APK pentest objective
+                  </button>
+                )}
+              </div>
               <Textarea
                 id="goal"
                 className="min-h-32"

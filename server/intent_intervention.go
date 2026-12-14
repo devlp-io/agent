@@ -115,6 +115,19 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "node is not an intent")
 		return
 	}
+	if t.EngineType == "strix_app" && s.strix != nil {
+		if err := s.strix.SteerIntent(t.ID, iid, message); err != nil {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":         iid,
+			"state":      node.State,
+			"accepted":   true,
+			"request_id": requestID,
+		})
+		return
+	}
 	if node.State != "paused" {
 		writeErr(w, http.StatusConflict, "Only a paused Worker accepts messages; pause it first")
 		return
