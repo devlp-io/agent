@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ func (s *Server) platformTools() []actool.CoreTool {
 		s.toolDeleteAssetsByHost(),
 		s.toolEnsureToolkit(),
 		s.toolSudoConfig(),
+		s.toolAndroidDevice(),
+		s.toolAndroidFrida(),
 	}
 }
 
@@ -40,6 +43,8 @@ var platformToolKeys = []string{
 	"delete_assets_by_host",
 	"ensure_toolkit",
 	"sudo_config",
+	"android_device",
+	"android_frida",
 }
 
 // ---- assets ----
@@ -503,6 +508,289 @@ func (s *Server) toolSudoConfig() actool.CoreTool {
 				return actool.Text(string(out)), nil
 			default:
 				return actool.Errorf(fmt.Sprintf("unknown action %q (expected status|set|test|clear)", action)), nil
+			}
+		})
+}
+
+func (s *Server) toolAndroidDevice() actool.CoreTool {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"action": map[string]any{
+				"type":        "string",
+				"enum":        []string{"devices", "pair", "connect", "packages", "install", "uninstall", "launch", "stop", "clear", "ui_tree", "tap", "swipe", "text", "keyevent", "screenshot", "logcat", "shell", "proxy_on", "proxy_off"},
+				"description": "Android ADB operation: devices, pair/connect, packages, install/uninstall/launch/stop/clear, ui_tree/tap/swipe/text/keyevent (human-like UI control), screenshot, logcat, shell, proxy_on/proxy_off (MITM 127.0.0.1:8788).",
+			},
+			"serial":       map[string]any{"type": "string", "description": "Target device serial (from action=devices; auto-picks if only one device is connected)."},
+			"host_port":    map[string]any{"type": "string", "description": "IP:PORT for pair or connect."},
+			"code":         map[string]any{"type": "string", "description": "Wireless debugging pairing code."},
+			"apk_path":     map[string]any{"type": "string", "description": "Path to .apk or split .apks/.xapk inside workspace for action=install."},
+			"package_name": map[string]any{"type": "string", "description": "Android package name (e.g. com.example.app)."},
+			"x":            map[string]any{"type": "integer"},
+			"y":            map[string]any{"type": "integer"},
+			"x2":           map[string]any{"type": "integer"},
+			"y2":           map[string]any{"type": "integer"},
+			"duration_ms":  map[string]any{"type": "integer"},
+			"text":         map[string]any{"type": "string", "description": "Text to type for action=text."},
+			"keycode":      map[string]any{"type": "string", "description": "Android keycode for action=keyevent (e.g. 4=BACK, 3=HOME, 66=ENTER)."},
+			"command":      map[string]any{"type": "string", "description": "Shell command for action=shell."},
+			"lines":        map[string]any{"type": "integer", "description": "Number of logcat lines (default 150)."},
+		},
+		"required": []string{"action"},
+	}
+	return wrTool("android_device",
+		"Interact with a connected Android phone or emulator via ADB: list/pair/connect devices, install/launch/reinstall APKs, inspect UI tree, tap/swipe/type like a human user, capture screenshots, read logcat, run adb shell, and toggle MITM proxy.",
+		schema,
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var req struct {
+				Action      string `json:"action"`
+				Serial      string `json:"serial"`
+				HostPort    string `json:"host_port"`
+				Code        string `json:"code"`
+				APKPath     string `json:"apk_path"`
+				PackageName string `json:"package_name"`
+				X           int    `json:"x"`
+				Y           int    `json:"y"`
+				X2          int    `json:"x2"`
+				Y2          int    `json:"y2"`
+				DurationMs  int    `json:"duration_ms"`
+				Text        string `json:"text"`
+				Keycode     string `json:"keycode"`
+				Command     string `json:"command"`
+				Lines       int    `json:"lines"`
+			}
+			_ = json.Unmarshal(in, &req)
+			action := strings.ToLower(strings.TrimSpace(req.Action))
+			switch action {
+			case "devices":
+				devs, err := listAndroidDevices(ctx)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				b, _ := json.MarshalIndent(map[string]any{"devices": devs}, "", "  ")
+				return actool.Text(string(b)), nil
+			case "pair":
+				out, err := runADB(ctx, 15*time.Second, "pair", strings.TrimSpace(req.HostPort), strings.TrimSpace(req.Code))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(strings.TrimSpace(out)), nil
+			case "connect":
+				out, err := runADB(ctx, 12*time.Second, "connect", strings.TrimSpace(req.HostPort))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(strings.TrimSpace(out)), nil
+			}
+			serial := strings.TrimSpace(req.Serial)
+			if serial == "" {
+				devs, _ := listAndroidDevices(ctx)
+				for _, d := range devs {
+					if d.State == "device" {
+						serial = d.Serial
+						break
+					}
+				}
+			}
+			if !validSerialRE.MatchString(serial) {
+				return actool.Errorf("no connected Android device found (or invalid serial); connect a device first via adb/Wireless Debugging"), nil
+			}
+			switch action {
+			case "packages":
+				out, err := runADB(ctx, 10*time.Second, "-s", serial, "shell", "pm", "list", "packages", "-3")
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(out), nil
+			case "install":
+				abs, err := s.resolveAPKPath(req.APKPath)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				out, err := installAPKOnDevice(ctx, serial, abs)
+				if err != nil || strings.Contains(out, "Failure") {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(strings.TrimSpace(out)), nil
+			case "uninstall":
+				out, err := runADB(ctx, 30*time.Second, "-s", serial, "uninstall", strings.TrimSpace(req.PackageName))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(strings.TrimSpace(out)), nil
+			case "launch":
+				out, err := runADB(ctx, 15*time.Second, "-s", serial, "shell", "monkey", "-p", strings.TrimSpace(req.PackageName), "-c", "android.intent.category.LAUNCHER", "1")
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(strings.TrimSpace(out)), nil
+			case "stop":
+				out, err := runADB(ctx, 10*time.Second, "-s", serial, "shell", "am", "force-stop", strings.TrimSpace(req.PackageName))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text("stopped " + req.PackageName), nil
+			case "clear":
+				out, err := runADB(ctx, 15*time.Second, "-s", serial, "shell", "pm", "clear", strings.TrimSpace(req.PackageName))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(strings.TrimSpace(out)), nil
+			case "ui_tree":
+				nodes, err := fetchUITreeNodes(ctx, serial)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				b, _ := json.MarshalIndent(map[string]any{"nodes": nodes}, "", "  ")
+				return actool.Text(string(b)), nil
+			case "tap":
+				out, err := runADB(ctx, 8*time.Second, "-s", serial, "shell", "input", "tap", fmt.Sprint(req.X), fmt.Sprint(req.Y))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(fmt.Sprintf("tapped (%d, %d)", req.X, req.Y)), nil
+			case "swipe":
+				dur := req.DurationMs
+				if dur <= 0 {
+					dur = 250
+				}
+				out, err := runADB(ctx, 8*time.Second, "-s", serial, "shell", "input", "swipe", fmt.Sprint(req.X), fmt.Sprint(req.Y), fmt.Sprint(req.X2), fmt.Sprint(req.Y2), fmt.Sprint(dur))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text("swiped"), nil
+			case "text":
+				safe := strings.ReplaceAll(req.Text, `\`, `\\`)
+				safe = strings.ReplaceAll(safe, `"`, `\"`)
+				safe = strings.ReplaceAll(safe, `'`, `\'`)
+				safe = strings.ReplaceAll(safe, ` `, `%s`)
+				out, err := runADB(ctx, 8*time.Second, "-s", serial, "shell", "input", "text", safe)
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text("typed text"), nil
+			case "keyevent":
+				out, err := runADB(ctx, 8*time.Second, "-s", serial, "shell", "input", "keyevent", strings.TrimSpace(req.Keycode))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text("sent keyevent " + req.Keycode), nil
+			case "screenshot":
+				pngBytes, err := runADBBytes(ctx, 8*time.Second, "-s", serial, "exec-out", "screencap", "-p")
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				tmpDir := filepath.Join(s.m.dir, "tmp")
+				_ = os.MkdirAll(tmpDir, 0o755)
+				fname := fmt.Sprintf("device-%d.png", time.Now().UnixNano())
+				full := filepath.Join(tmpDir, fname)
+				if err := os.WriteFile(full, pngBytes, 0o644); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text(fmt.Sprintf("Screenshot saved: %s (%d bytes)", full, len(pngBytes))), nil
+			case "logcat":
+				lines := req.Lines
+				if lines <= 0 || lines > 500 {
+					lines = 150
+				}
+				out, err := runADB(ctx, 8*time.Second, "-s", serial, "logcat", "-d", "-t", fmt.Sprint(lines))
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text(out), nil
+			case "shell":
+				out, err := runADB(ctx, 20*time.Second, "-s", serial, "shell", req.Command)
+				if err != nil && strings.TrimSpace(out) == "" {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text(out), nil
+			case "proxy_on":
+				_, _ = runADB(ctx, 8*time.Second, "-s", serial, "reverse", "tcp:8788", "tcp:8788")
+				out, err := runADB(ctx, 8*time.Second, "-s", serial, "shell", "settings", "put", "global", "http_proxy", "127.0.0.1:8788")
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(out)), nil
+				}
+				return actool.Text("Device MITM proxy enabled (127.0.0.1:8788 -> SOM-SCAN traffic proxy)"), nil
+			case "proxy_off":
+				_, _ = runADB(ctx, 8*time.Second, "-s", serial, "shell", "settings", "put", "global", "http_proxy", ":0")
+				_, _ = runADB(ctx, 8*time.Second, "-s", serial, "reverse", "--remove-all")
+				return actool.Text("Device MITM proxy disabled"), nil
+			default:
+				return actool.Errorf("unsupported action: " + action), nil
+			}
+		})
+}
+
+func (s *Server) toolAndroidFrida() actool.CoreTool {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"action": map[string]any{
+				"type":        "string",
+				"enum":        []string{"setup", "ps", "run"},
+				"description": "setup (deploy & start matching frida-server on device), ps (list apps/processes), run (execute built-in or custom Frida script).",
+			},
+			"serial":        map[string]any{"type": "string", "description": "Target Android device serial (auto-picks if omitted)."},
+			"package_name":  map[string]any{"type": "string", "description": "Target app package name for action=run."},
+			"script_name":   map[string]any{"type": "string", "enum": []string{"ssl_bypass", "root_bypass", "crypto_trace", "storage_log_hook"}, "description": "Built-in Frida hook script."},
+			"custom_script": map[string]any{"type": "string", "description": "Custom Frida JS code (overrides script_name)."},
+			"spawn":         map[string]any{"type": "boolean", "description": "Spawn app fresh (-f) instead of attaching to running process."},
+			"timeout_sec":   map[string]any{"type": "integer", "description": "Capture duration in seconds (default 8, max 30)."},
+		},
+		"required": []string{"action"},
+	}
+	return wrTool("android_frida",
+		"Runtime Android instrumentation with Frida: auto-deploy frida-server matching device ABI, list processes, and run SSL pinning bypass, root bypass, crypto tracing, storage hooks, or custom Frida scripts.",
+		schema,
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var req struct {
+				Action       string `json:"action"`
+				Serial       string `json:"serial"`
+				PackageName  string `json:"package_name"`
+				ScriptName   string `json:"script_name"`
+				CustomScript string `json:"custom_script"`
+				Spawn        bool   `json:"spawn"`
+				TimeoutSec   int    `json:"timeout_sec"`
+			}
+			_ = json.Unmarshal(in, &req)
+			serial := strings.TrimSpace(req.Serial)
+			if serial == "" {
+				devs, _ := listAndroidDevices(ctx)
+				for _, d := range devs {
+					if d.State == "device" {
+						serial = d.Serial
+						break
+					}
+				}
+			}
+			if !validSerialRE.MatchString(serial) {
+				return actool.Errorf("no connected Android device found"), nil
+			}
+			switch strings.ToLower(strings.TrimSpace(req.Action)) {
+			case "setup":
+				msg, err := setupFridaServer(ctx, serial)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text(msg), nil
+			case "ps":
+				bin := resolveFridaBinary("frida-ps")
+				if bin == "" {
+					return actool.Errorf("frida-ps not installed"), nil
+				}
+				out, err := exec.CommandContext(ctx, bin, "-D", serial, "-a").CombinedOutput()
+				if err != nil {
+					return actool.Errorf(strings.TrimSpace(string(out))), nil
+				}
+				return actool.Text(string(out)), nil
+			case "run":
+				out, err := runFridaScript(ctx, serial, strings.TrimSpace(req.PackageName), req.ScriptName, req.CustomScript, req.Spawn, req.TimeoutSec)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text(out), nil
+			default:
+				return actool.Errorf("action must be setup|ps|run"), nil
 			}
 		})
 }

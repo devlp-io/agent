@@ -679,6 +679,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedToolkiterAgent()            // seeds the "toolkiter" agent + ensure_toolkit bindings (one-time)
 	s.seedEnsureToolkitAllAgents()    // binds ensure_toolkit onto all operational agents (one-time)
 	s.seedSudoConfigAllAgents()       // binds sudo_config onto all operational agents (one-time)
+	s.seedAndroidToolsAllAgents()     // binds android_device + android_frida onto all operational agents (one-time)
 	s.seedChatAgentDuration()         // raises default 20m -> 60m run_seconds on auto/mainagent/toolkiter for heavy RE/build tasks (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
@@ -1121,6 +1122,23 @@ func (s *Server) seedChatAgentDuration() {
 			}
 		}
 	}
+}
+
+// seedAndroidToolsAllAgents binds android_device and android_frida to every operational
+// agent so agents can interact with physical phones/emulators like a human operator.
+func (s *Server) seedAndroidToolsAllAgents() {
+	const flag = "android_tools_all_agents_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+
+	for _, agentKey := range []string{"toolkiter", "auto", "mainagent", "pentest", "worker", "planner"} {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"android_device", "android_frida"}); err != nil {
+			log.Printf("[android] failed to bind android tools to %s: %v", agentKey, err)
+		}
+	}
+	log.Printf("[android] bound android_device & android_frida to operational agents")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

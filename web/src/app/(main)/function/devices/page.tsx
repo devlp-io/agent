@@ -5,6 +5,7 @@ import * as React from "react";
 import { Copy, Laptop, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { AndroidDeviceWorkspace } from "@/components/android-device-workspace";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -70,6 +71,7 @@ export default function DevicesPage() {
 
   return (
     <div className="flex flex-col gap-6 p-6">
+      <AndroidDeviceWorkspace />
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Connected Devices</h1>

@@ -1029,6 +1029,60 @@ export const api = {
       sudo_password: sudoPassword ?? "",
     }),
 
+  // ---- Android Devices (ADB + Frida + Live Screen + MITM Proxy) ----
+  androidDevices: () =>
+    get<{
+      devices: Array<{
+        serial: string;
+        state: string;
+        model?: string;
+        android_version?: string;
+        sdk?: string;
+        abi?: string;
+        screen_size?: string;
+        rooted: boolean;
+        frida_running: boolean;
+        proxy_active: boolean;
+        transport?: string;
+      }>;
+      adb_available: boolean;
+      frida_version?: string;
+      error?: string;
+    }>("/android/devices"),
+  androidPair: (host_port: string, code: string) => post<{ ok: boolean; output: string }>("/android/pair", { host_port, code }),
+  androidConnect: (host_port: string) => post<{ ok: boolean; output: string }>("/android/connect", { host_port }),
+  androidDisconnect: (serial?: string) => post<{ ok: boolean; output: string }>("/android/disconnect", { serial: serial ?? "" }),
+  androidPackages: (serial: string) =>
+    get<{ packages: string[] }>(`/android/devices/${encodeURIComponent(serial)}/packages`),
+  androidInstall: (serial: string, path: string) =>
+    post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/install`, { path }),
+  androidUninstall: (serial: string, package_name: string) =>
+    post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/uninstall`, { package_name }),
+  androidLaunch: (serial: string, package_name: string) =>
+    post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/launch`, { package_name }),
+  androidStop: (serial: string, package_name: string) =>
+    post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/stop`, { package_name }),
+  androidClear: (serial: string, package_name: string) =>
+    post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/clear`, { package_name }),
+  androidScreenshotUrl: (serial: string, ts: number) =>
+    `${API_BASE}/api/android/devices/${encodeURIComponent(serial)}/screenshot?t=${ts}`,
+  androidInput: (
+    serial: string,
+    payload: { action: "tap" | "swipe" | "text" | "keyevent"; x?: number; y?: number; x2?: number; y2?: number; duration_ms?: number; text?: string; keycode?: string },
+  ) => post<{ ok: boolean }>(`/android/devices/${encodeURIComponent(serial)}/input`, payload),
+  androidLogcat: (serial: string, pkg?: string, lines = 150) =>
+    get<{ lines: string }>(
+      `/android/devices/${encodeURIComponent(serial)}/logcat?lines=${lines}${pkg ? `&package=${encodeURIComponent(pkg)}` : ""}`,
+    ),
+  androidProxy: (serial: string, enable: boolean) =>
+    post<{ ok: boolean; proxy: string }>(`/android/devices/${encodeURIComponent(serial)}/proxy`, { enable }),
+  androidFridaSetup: (serial: string) =>
+    post<{ ok: boolean; message: string }>(`/android/devices/${encodeURIComponent(serial)}/frida/setup`, {}),
+  androidFridaRun: (
+    serial: string,
+    payload: { package_name: string; script_name?: string; custom_script?: string; spawn?: boolean; timeout_sec?: number },
+  ) => post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/frida/run`, payload),
+
   // ---- Vulnerability IM push ----
   // Channels are multi-instance resources (several bots of the same kind, each with its own
   // filter rules), so they form their own group instead of the flat settings key/value store.

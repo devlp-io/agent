@@ -52,6 +52,7 @@ import { OverviewTab } from "./_tabs/overview-tab";
 import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
+import { AndroidDeviceWorkspace } from "@/components/android-device-workspace";
 import { setVisibleInterval } from "@/lib/polling";
 
 const TABS = [
@@ -66,6 +67,7 @@ const TABS = [
   { value: "coverage", label: t("Asset coverage") },
   { value: "intercept", label: t("Interception approval") },
   { value: "report", label: t("Report") },
+  { value: "device", label: "Device" },
 ];
 
 function taskProfileIDs(task: Task): string[] {
@@ -475,6 +477,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="report" className="mt-0">
           <ReportTab taskId={id} />
+        </TabsContent>
+        <TabsContent value="device" className="mt-0">
+          <AndroidDeviceWorkspace apkFiles={task.apk_files} />
         </TabsContent>
       </div>
     </Tabs>
