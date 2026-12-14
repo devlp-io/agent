@@ -369,8 +369,8 @@ export function AndroidDeviceWorkspace({
                   </Button>
                 </div>
               </div>
-              {emuStatus?.setup_running && emuStatus.setup_log && (
-                <pre className="max-h-28 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
+              {(emuStatus?.setup_running || emuStatus?.setup_log) && !emuStatus?.running && (
+                <pre className="max-h-36 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
                   {emuStatus.setup_log}
                 </pre>
               )}
@@ -539,7 +539,9 @@ export function AndroidDeviceWorkspace({
               <CardDescription className="text-[11px]">
                 {activeDevice && activeDevice.state === "device"
                   ? `${activeDevice.model || activeDevice.serial} · ${activeDevice.screen_size || "ready"}`
-                  : "Connect Wireless Debugging above to stream & interact live"}
+                  : isEmuMode
+                    ? "Start the Virtual Emulator above to stream & interact live"
+                    : "Connect Wireless Debugging above to stream & interact live"}
               </CardDescription>
             </div>
             {activeDevice && activeDevice.state === "device" && (
@@ -631,9 +633,11 @@ export function AndroidDeviceWorkspace({
               <div className="flex h-[420px] flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/15 p-6 text-center">
                 <SmartphoneIcon className="size-10 text-muted-foreground/60" />
                 <div className="space-y-1">
-                  <p className="text-sm font-medium">No Active ADB Screen</p>
+                  <p className="text-sm font-medium">{isEmuMode ? "Emulator Not Running" : "No Active ADB Screen"}</p>
                   <p className="text-xs text-muted-foreground">
-                    Enter the current IP:Port from Phone Settings → Developer options → Wireless debugging in Step 2 above, then click Connect.
+                    {isEmuMode
+                      ? "Wait for the SDK setup to finish, then click Start Emulator above to boot your virtual Android."
+                      : "Enter the current IP:Port from Phone Settings → Developer options → Wireless debugging in Step 2 above, then click Connect."}
                   </p>
                 </div>
               </div>

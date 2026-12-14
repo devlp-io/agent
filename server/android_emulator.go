@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -173,6 +174,11 @@ func (s *Server) getEmulatorStatus(ctx context.Context) emulatorStatusResp {
 		resp.Error = s.emu.lastErr
 		s.emu.mu.Unlock()
 	}
+	if !resp.SetupRunning && !resp.EmulatorInstalled {
+		if st, err := os.Stat("/tmp/cmdline-tools.zip"); err == nil && st.Size() > 0 {
+			resp.SetupLog = strings.TrimSpace(resp.SetupLog + fmt.Sprintf("\n[download] /tmp/cmdline-tools.zip: %.1f MB / 146.4 MB", float64(st.Size())/(1024*1024)))
+		}
+	}
 	return resp
 }
 
@@ -200,7 +206,7 @@ func (s *Server) startEmulatorSetup() error {
 			s.emu.setupRunning = false
 			s.emu.mu.Unlock()
 		}()
-		s.emu.appendLog("[setup] Installing Android SDK Emulator + AOSP Android 11 (x86_64)...")
+		s.emu.appendLog("[setup 1/4] Preparing Android SDK Emulator + AOSP Android 11 (x86_64)...")
 		sdk := androidSDKRoot()
 		script := fmt.Sprintf(`
 set -euo pipefail
@@ -208,7 +214,9 @@ SDK_ROOT=%q
 CMDLINE_DIR="$SDK_ROOT/cmdline-tools/latest"
 mkdir -p "$SDK_ROOT/cmdline-tools" "$HOME/.local/bin"
 if [ ! -x "$CMDLINE_DIR/bin/sdkmanager" ]; then
-  curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+  echo "[setup 1/4] Downloading/resuming Android command-line tools (146.4 MB)..."
+  curl -4 -fSL -C - --retry 10 --retry-delay 3 --connect-timeout 15 --speed-time 30 --speed-limit 1024 \
+    "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
   rm -rf /tmp/cmdline-unpack
   unzip -oq /tmp/cmdline-tools.zip -d /tmp/cmdline-unpack
   rm -rf "$CMDLINE_DIR"
@@ -218,11 +226,13 @@ fi
 export ANDROID_SDK_ROOT="$SDK_ROOT"
 export ANDROID_HOME="$SDK_ROOT"
 export PATH="$CMDLINE_DIR/bin:$SDK_ROOT/emulator:$SDK_ROOT/platform-tools:$PATH"
+echo "[setup 2/4] Installing emulator + Android 11 x86_64 image..."
 yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
 sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "emulator" "platforms;android-30" "system-images;android-30;default;x86_64"
 ln -sf "$SDK_ROOT/emulator/emulator" "$HOME/.local/bin/emulator"
 ln -sf "$CMDLINE_DIR/bin/avdmanager" "$HOME/.local/bin/avdmanager"
 ln -sf "$CMDLINE_DIR/bin/sdkmanager" "$HOME/.local/bin/sdkmanager"
+echo "[setup 3/4] Creating somscan_avd (720x1280, 1536MB RAM)..."
 if ! avdmanager list avd 2>/dev/null | grep -q "Name: somscan_avd"; then
   echo "no" | avdmanager create avd -n somscan_avd -k "system-images;android-30;default;x86_64" --device "pixel_4" --force
 fi
@@ -231,12 +241,53 @@ if [ -f "$AVD_CFG" ]; then
   sed -i '/^hw.ramSize=/d;/^hw.lcd.width=/d;/^hw.lcd.height=/d;/^hw.lcd.density=/d;/^hw.keyboard=/d' "$AVD_CFG"
   printf 'hw.ramSize=1536\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=280\nhw.keyboard=yes\n' >> "$AVD_CFG"
 fi
-echo "[setup] Emulator & somscan_avd ready."
+echo "[setup 4/4] Emulator & somscan_avd ready."
 `, sdk)
 		cmd := exec.CommandContext(s.ctx, "bash", "-lc", script)
-		out, err := cmd.CombinedOutput()
-		s.emu.appendLog(string(out))
-		if err != nil {
+		pr, pw, pipeErr := os.Pipe()
+		if pipeErr != nil {
+			out, err := cmd.CombinedOutput()
+			s.emu.appendLog(string(out))
+			if err != nil {
+				s.emu.mu.Lock()
+				s.emu.lastErr = err.Error()
+				s.emu.mu.Unlock()
+			}
+			return
+		}
+		cmd.Stdout = pw
+		cmd.Stderr = pw
+		if err := cmd.Start(); err != nil {
+			_ = pw.Close()
+			_ = pr.Close()
+			s.emu.mu.Lock()
+			s.emu.lastErr = err.Error()
+			s.emu.mu.Unlock()
+			return
+		}
+		_ = pw.Close()
+
+		sc := bufio.NewScanner(pr)
+		sc.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+			if atEOF && len(data) == 0 {
+				return 0, nil, nil
+			}
+			if i := bytes.IndexAny(data, "\r\n"); i >= 0 {
+				return i + 1, data[0:i], nil
+			}
+			if atEOF {
+				return len(data), data, nil
+			}
+			return 0, nil, nil
+		})
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line != "" {
+				s.emu.appendLog(line)
+			}
+		}
+		_ = pr.Close()
+		if err := cmd.Wait(); err != nil {
 			s.emu.mu.Lock()
 			s.emu.lastErr = err.Error()
 			s.emu.mu.Unlock()

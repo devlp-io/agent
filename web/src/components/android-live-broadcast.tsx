@@ -160,14 +160,19 @@ export function AndroidLiveBroadcast({ taskId }: { taskId?: string }) {
         });
       }
 
-      const autos = (convList ?? []).filter((c) => c.agent_key === "auto" || c.running);
-      setAutoConvs(autos);
-      const targetConv = autos.find((c) => c.running) ?? autos[0];
-      if (targetConv) {
-        const msgRes = await api.conversationMessages(targetConv.id, 0).catch(() => null);
-        if (msgRes) {
-          setAutoMsgs(msgRes.items.slice(-25));
+      if (!taskId) {
+        const autos = (convList ?? []).filter((c) => c.agent_key === "auto" || c.running);
+        setAutoConvs(autos);
+        const targetConv = autos.find((c) => c.running) ?? autos[0];
+        if (targetConv) {
+          const msgRes = await api.conversationMessages(targetConv.id, 0).catch(() => null);
+          if (msgRes) {
+            setAutoMsgs(msgRes.items.slice(-25));
+          }
         }
+      } else {
+        setAutoConvs([]);
+        setAutoMsgs([]);
       }
     } catch {
       // best-effort background refresh
@@ -308,30 +313,32 @@ export function AndroidLiveBroadcast({ taskId }: { taskId?: string }) {
       });
     }
 
-    const latestAuto = autoConvs.find((c) => c.running) ?? autoConvs[0];
-    for (const m of autoMsgs) {
-      if (m.kind === "usage" || !m.summary?.trim()) continue;
-      out.push({
-        id: `auto-${m.seq}`,
-        tsMs: parseTsMs(m.ts),
-        tsLabel: fmtClock(m.ts),
-        category: "auto",
-        badge: latestAuto?.running ? "Auto · Live" : "Auto",
-        badgeTone: "border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400",
-        actor: latestAuto?.title || "Auto Assistant",
-        title: m.summary,
-        tool: m.tool,
-        status: m.kind,
-        isError: m.is_error,
-        rawDetail: m.detail,
-      });
+    if (!taskId) {
+      const latestAuto = autoConvs.find((c) => c.running) ?? autoConvs[0];
+      for (const m of autoMsgs) {
+        if (m.kind === "usage" || !m.summary?.trim()) continue;
+        out.push({
+          id: `auto-${m.seq}`,
+          tsMs: parseTsMs(m.ts),
+          tsLabel: fmtClock(m.ts),
+          category: "auto",
+          badge: latestAuto?.running ? "Auto · Live" : "Auto",
+          badgeTone: "border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400",
+          actor: latestAuto?.title || "Auto Assistant",
+          title: m.summary,
+          tool: m.tool,
+          status: m.kind,
+          isError: m.is_error,
+          rawDetail: m.detail,
+        });
+      }
     }
 
     return out
       .filter((it) => filter === "all" || it.category === filter)
       .sort((a, b) => b.tsMs - a.tsMs)
       .slice(0, 120);
-  }, [activities, nodes, findings, autoMsgs, autoConvs, filter]);
+  }, [activities, nodes, findings, autoMsgs, autoConvs, filter, taskId]);
 
   const counts = React.useMemo(() => {
     const goals = nodes.filter((n) => n.type === "goal").length;
@@ -438,7 +445,7 @@ export function AndroidLiveBroadcast({ taskId }: { taskId?: string }) {
               { key: "goals", label: "Goals & Intents", icon: TargetIcon },
               { key: "intel", label: "Hints & Facts", icon: FlaskConicalIcon },
               { key: "vulns", label: "Vulnerabilities", icon: BugIcon },
-              { key: "auto", label: "Auto Agent", icon: SparklesIcon },
+              ...(!taskId ? [{ key: "auto" as const, label: "Auto Agent", icon: SparklesIcon }] : []),
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
