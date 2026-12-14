@@ -9,6 +9,7 @@ import { AndroidDeviceWorkspace } from "@/components/android-device-workspace";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type CLIDevice, platformApi } from "@/lib/platform-api";
 
 export default function DevicesPage() {
@@ -71,7 +72,18 @@ export default function DevicesPage() {
 
   return (
     <div className="flex flex-col gap-6 p-6">
-      <AndroidDeviceWorkspace />
+      <Tabs defaultValue="emulator" className="flex flex-col gap-4">
+        <TabsList className="w-fit">
+          <TabsTrigger value="emulator">Virtual Emulator</TabsTrigger>
+          <TabsTrigger value="device">Physical Device (Optional)</TabsTrigger>
+        </TabsList>
+        <TabsContent value="emulator" className="mt-0">
+          <AndroidDeviceWorkspace mode="emulator" />
+        </TabsContent>
+        <TabsContent value="device" className="mt-0">
+          <AndroidDeviceWorkspace mode="device" />
+        </TabsContent>
+      </Tabs>
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Connected Devices</h1>

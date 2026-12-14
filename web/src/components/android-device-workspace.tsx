@@ -46,12 +46,25 @@ type AndroidDevice = {
   transport?: string;
 };
 
-export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; apkFiles?: string[] }) {
+export function AndroidDeviceWorkspace({
+  taskId,
+  apkFiles,
+  mode = "device",
+}: {
+  taskId?: string;
+  apkFiles?: string[];
+  mode?: "emulator" | "device";
+}) {
+  const isEmuMode = mode === "emulator";
   const [devices, setDevices] = React.useState<AndroidDevice[]>([]);
   const [selectedSerial, setSelectedSerial] = React.useState("");
   const [adbAvailable, setAdbAvailable] = React.useState(true);
   const [fridaVersion, setFridaVersion] = React.useState("");
   const [loading, setLoading] = React.useState(false);
+
+  // Virtual Emulator state (when mode === "emulator")
+  const [emuStatus, setEmuStatus] = React.useState<Awaited<ReturnType<typeof api.androidEmulatorStatus>> | null>(null);
+  const [emuBusy, setEmuBusy] = React.useState(false);
 
   // Wireless ADB pairing & connection
   const [pairHostPort, setPairHostPort] = React.useState("");
@@ -82,14 +95,21 @@ export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; 
   const loadDevices = React.useCallback(async () => {
     setLoading(true);
     try {
-      const r = await api.androidDevices();
+      const [r, emu] = await Promise.all([
+        api.androidDevices(),
+        isEmuMode ? api.androidEmulatorStatus().catch(() => null) : Promise.resolve(null),
+      ]);
       setAdbAvailable(r.adb_available);
       setFridaVersion(r.frida_version ?? "");
-      const list = r.devices ?? [];
-      setDevices(list);
+      if (emu) setEmuStatus(emu);
+      const all = r.devices ?? [];
+      const filtered = isEmuMode
+        ? all.filter((d) => d.serial.startsWith("emulator-"))
+        : all.filter((d) => !d.serial.startsWith("emulator-"));
+      setDevices(filtered);
       setSelectedSerial((cur) => {
-        if (cur && list.some((d) => d.serial === cur && d.state === "device")) return cur;
-        const firstReady = list.find((d) => d.state === "device") ?? list[0];
+        if (cur && filtered.some((d) => d.serial === cur && d.state === "device")) return cur;
+        const firstReady = filtered.find((d) => d.state === "device") ?? filtered[0];
         return firstReady?.serial ?? "";
       });
     } catch (e) {
@@ -97,11 +117,19 @@ export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; 
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isEmuMode]);
 
   React.useEffect(() => {
     void loadDevices();
   }, [loadDevices]);
+
+  React.useEffect(() => {
+    if (!isEmuMode || (!emuStatus?.booting && !emuStatus?.setup_running)) return;
+    const id = window.setInterval(() => {
+      void loadDevices();
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [isEmuMode, emuStatus?.booting, emuStatus?.setup_running, loadDevices]);
 
   const activeDevice = devices.find((d) => d.serial === selectedSerial);
 
@@ -122,12 +150,25 @@ export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; 
     void loadPackages();
   }, [loadPackages]);
 
-  React.useEffect(() => {
+  const screenTimerRef = React.useRef<number | null>(null);
+  const scheduleNextScreen = React.useCallback(() => {
+    if (screenTimerRef.current) window.clearTimeout(screenTimerRef.current);
     if (!liveScreen || !activeDevice || activeDevice.state !== "device") return;
-    const id = window.setInterval(() => {
+    const delayMs = isEmuMode ? 450 : 900;
+    screenTimerRef.current = window.setTimeout(() => {
       setScreenTick(Date.now());
-    }, 1500);
-    return () => window.clearInterval(id);
+    }, delayMs);
+  }, [liveScreen, activeDevice, isEmuMode]);
+
+  React.useEffect(() => {
+    if (!liveScreen || !activeDevice || activeDevice.state !== "device") {
+      if (screenTimerRef.current) window.clearTimeout(screenTimerRef.current);
+      return;
+    }
+    setScreenTick(Date.now());
+    return () => {
+      if (screenTimerRef.current) window.clearTimeout(screenTimerRef.current);
+    };
   }, [liveScreen, activeDevice]);
 
   function parseScreenDims(size?: string): [number, number] {
@@ -206,13 +247,20 @@ export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; 
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
               <SmartphoneIcon className="size-4" />
-              Android Devices & Emulators (ADB + Frida)
+              {isEmuMode ? "Virtual Android Emulator (KVM + ADB + Frida)" : "Physical Android Device (Optional · Wireless / USB)"}
             </CardTitle>
             <CardDescription>
-              Connect your physical Android phone (Wireless Debugging or USB) or emulator so SOM-SCAN agents and you can install, launch, tap, capture traffic, and run Frida hooks live.
+              {isEmuMode
+                ? "Fast, rooted local virtual Android for instant APK installation, UI interaction, Frida hooking, and MITM traffic capture."
+                : "Optional physical phone connection via Wireless Debugging or USB for real-hardware testing alongside the Broadcast."}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
+            {isEmuMode && emuStatus && (
+              <Badge variant={emuStatus.kvm_accessible ? "default" : "secondary"}>
+                {emuStatus.kvm_accessible ? "KVM Fast" : emuStatus.kvm_available ? "KVM Restricted" : "Software"}
+              </Badge>
+            )}
             {fridaVersion && <Badge variant="secondary">Frida {fridaVersion}</Badge>}
             <Badge variant={adbAvailable ? "default" : "destructive"}>{adbAvailable ? "ADB Ready" : "ADB Missing"}</Badge>
             <Button variant="outline" size="sm" onClick={() => void loadDevices()} disabled={loading}>
@@ -222,58 +270,169 @@ export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; 
           </div>
         </CardHeader>
         <CardContent className="grid gap-4">
-          {/* Wireless Debugging Connect Card */}
-          <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-2">
-            <div className="grid gap-2">
-              <Label className="flex items-center gap-1.5 text-xs font-semibold">
-                <WifiIcon className="size-3.5" /> Step 1 (Android 11+ Wireless): Pair with Code
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  placeholder="IP:PairPort (e.g. 192.168.1.42:37123)"
-                  value={pairHostPort}
-                  onChange={(e) => setPairHostPort(e.target.value)}
-                  className="font-mono text-xs"
-                />
-                <Input
-                  placeholder="6-digit code"
-                  value={pairCode}
-                  onChange={(e) => setPairCode(e.target.value)}
-                  className="w-28 font-mono text-xs"
-                />
-                <Button size="sm" variant="outline" disabled={connecting || !pairHostPort || !pairCode} onClick={() => void handlePair()}>
-                  Pair
-                </Button>
+          {isEmuMode ? (
+            <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Badge variant={emuStatus?.running ? "default" : emuStatus?.booting ? "secondary" : "outline"}>
+                    {emuStatus?.running
+                      ? `Running (${emuStatus.serial || "emulator-5554"})`
+                      : emuStatus?.booting
+                        ? "Booting Android..."
+                        : emuStatus?.setup_running
+                          ? "Installing Emulator..."
+                          : "Stopped"}
+                  </Badge>
+                  <span className="text-muted-foreground">
+                    AVD: <span className="font-mono text-foreground">{emuStatus?.avds?.[0] || "somscan_avd"}</span> · 720×1280 · Rooted x86_64
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(!emuStatus?.emulator_installed || (emuStatus?.avds?.length ?? 0) === 0) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={emuBusy || !!emuStatus?.setup_running}
+                      onClick={async () => {
+                        setEmuBusy(true);
+                        try {
+                          const r = await api.androidEmulatorSetup();
+                          toast.success(r.message);
+                          await loadDevices();
+                        } catch (e) {
+                          toast.error((e as Error).message);
+                        } finally {
+                          setEmuBusy(false);
+                        }
+                      }}
+                    >
+                      {emuStatus?.setup_running ? <Loader2Icon className="size-3.5 animate-spin" /> : <PackageIcon className="size-3.5" />}
+                      {emuStatus?.setup_running ? "Installing..." : "Setup Emulator"}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={emuBusy || !!emuStatus?.setup_running || !!emuStatus?.running || !emuStatus?.emulator_installed}
+                    onClick={async () => {
+                      setEmuBusy(true);
+                      try {
+                        const r = await api.androidEmulatorStart(emuStatus?.avds?.[0]);
+                        toast.success(`Emulator starting on ${r.serial} — ready in ~15-30s`);
+                        await loadDevices();
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      } finally {
+                        setEmuBusy(false);
+                      }
+                    }}
+                  >
+                    {emuStatus?.booting ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
+                    {emuStatus?.booting ? "Booting..." : "Start Emulator"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={emuBusy || !emuStatus?.running}
+                    onClick={async () => {
+                      setEmuBusy(true);
+                      try {
+                        const r = await api.androidEmulatorStop();
+                        toast.success(r.message);
+                        await loadDevices();
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      } finally {
+                        setEmuBusy(false);
+                      }
+                    }}
+                  >
+                    <SquareIcon className="size-3.5" /> Stop
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={emuBusy || !!emuStatus?.setup_running || !emuStatus?.emulator_installed}
+                    onClick={async () => {
+                      setEmuBusy(true);
+                      try {
+                        const r = await api.androidEmulatorWipe(emuStatus?.avds?.[0]);
+                        toast.success(`Wiping & rebooting ${r.serial}`);
+                        await loadDevices();
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      } finally {
+                        setEmuBusy(false);
+                      }
+                    }}
+                  >
+                    <Trash2Icon className="size-3.5" /> Wipe Data
+                  </Button>
+                </div>
               </div>
-              <p className="text-muted-foreground text-[11px]">
-                Phone Settings → Developer options → Wireless debugging → Pair device with pairing code.
-              </p>
+              {emuStatus?.setup_running && emuStatus.setup_log && (
+                <pre className="max-h-28 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
+                  {emuStatus.setup_log}
+                </pre>
+              )}
+              {emuStatus?.error && (
+                <p className="text-xs text-destructive">{emuStatus.error}</p>
+              )}
             </div>
-            <div className="grid gap-2">
-              <Label className="flex items-center gap-1.5 text-xs font-semibold">
-                <WifiIcon className="size-3.5" /> Step 2: Connect ADB Session
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  placeholder="IP:Port (e.g. 192.168.1.42:41567)"
-                  value={connectHostPort}
-                  onChange={(e) => setConnectHostPort(e.target.value)}
-                  className="font-mono text-xs"
-                />
-                <Button size="sm" disabled={connecting || !connectHostPort} onClick={() => void handleConnect()}>
-                  Connect
-                </Button>
+          ) : (
+            <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-2">
+              <div className="grid gap-2">
+                <Label className="flex items-center gap-1.5 text-xs font-semibold">
+                  <WifiIcon className="size-3.5" /> Step 1 (Android 11+ Wireless): Pair with Code
+                </Label>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="IP:PairPort (e.g. 192.168.1.42:37123)"
+                    value={pairHostPort}
+                    onChange={(e) => setPairHostPort(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                  <Input
+                    placeholder="6-digit code"
+                    value={pairCode}
+                    onChange={(e) => setPairCode(e.target.value)}
+                    className="w-28 font-mono text-xs"
+                  />
+                  <Button size="sm" variant="outline" disabled={connecting || !pairHostPort || !pairCode} onClick={() => void handlePair()}>
+                    Pair
+                  </Button>
+                </div>
+                <p className="text-muted-foreground text-[11px]">
+                  Phone Settings → Developer options → Wireless debugging → Pair device with pairing code.
+                </p>
               </div>
-              <p className="text-muted-foreground text-[11px]">
-                Use the main IP address & Port shown on the Wireless debugging screen (or USB if attached).
-              </p>
+              <div className="grid gap-2">
+                <Label className="flex items-center gap-1.5 text-xs font-semibold">
+                  <WifiIcon className="size-3.5" /> Step 2: Connect ADB Session
+                </Label>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="IP:Port (e.g. 192.168.1.42:41567)"
+                    value={connectHostPort}
+                    onChange={(e) => setConnectHostPort(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                  <Button size="sm" disabled={connecting || !connectHostPort} onClick={() => void handleConnect()}>
+                    Connect
+                  </Button>
+                </div>
+                <p className="text-muted-foreground text-[11px]">
+                  Use the main IP address & Port shown on the Wireless debugging screen (or USB if attached).
+                </p>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Connected Devices Bar */}
           {devices.length === 0 ? (
             <div className="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
-              No Android device connected yet. Pair/connect over Wireless Debugging above or attach USB/Emulator and click Refresh.
+              {isEmuMode
+                ? "Emulator is not running yet. Click Start Emulator above to boot your fast virtual Android."
+                : "No physical Android device connected. Pair/connect over Wireless Debugging above (optional) or use the Emulator tab."}
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
@@ -402,6 +561,8 @@ export function AndroidDeviceWorkspace({ taskId, apkFiles }: { taskId?: string; 
                     ref={imgRef}
                     src={api.androidScreenshotUrl(activeDevice.serial, screenTick)}
                     alt="Android Device Screen"
+                    onLoad={() => scheduleNextScreen()}
+                    onError={() => scheduleNextScreen()}
                     onClick={(e) => void handleScreenClick(e)}
                     className="max-h-[500px] w-auto cursor-crosshair object-contain select-none"
                   />

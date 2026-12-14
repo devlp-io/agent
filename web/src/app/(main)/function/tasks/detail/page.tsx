@@ -67,6 +67,7 @@ const TABS = [
   { value: "coverage", label: t("Asset coverage") },
   { value: "intercept", label: t("Interception approval") },
   { value: "report", label: t("Report") },
+  { value: "emulator", label: "Emulator" },
   { value: "device", label: "Device" },
 ];
 
@@ -478,8 +479,11 @@ function TaskDetailInner() {
         <TabsContent value="report" className="mt-0">
           <ReportTab taskId={id} />
         </TabsContent>
+        <TabsContent value="emulator" className="mt-0">
+          <AndroidDeviceWorkspace mode="emulator" taskId={id} apkFiles={task.apk_files} />
+        </TabsContent>
         <TabsContent value="device" className="mt-0">
-          <AndroidDeviceWorkspace taskId={id} apkFiles={task.apk_files} />
+          <AndroidDeviceWorkspace mode="device" taskId={id} apkFiles={task.apk_files} />
         </TabsContent>
       </div>
     </Tabs>

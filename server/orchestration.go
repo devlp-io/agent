@@ -1127,18 +1127,18 @@ func (s *Server) seedChatAgentDuration() {
 // seedAndroidToolsAllAgents binds android_device and android_frida to every operational
 // agent so agents can interact with physical phones/emulators like a human operator.
 func (s *Server) seedAndroidToolsAllAgents() {
-	const flag = "android_tools_all_agents_v1"
+	const flag = "android_tools_all_agents_v2"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
 	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
 
 	for _, agentKey := range []string{"toolkiter", "auto", "mainagent", "pentest", "worker", "planner"} {
-		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"android_device", "android_frida"}); err != nil {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"android_device", "android_frida", "android_emulator"}); err != nil {
 			log.Printf("[android] failed to bind android tools to %s: %v", agentKey, err)
 		}
 	}
-	log.Printf("[android] bound android_device & android_frida to operational agents")
+	log.Printf("[android] bound android_device, android_frida & android_emulator to operational agents")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

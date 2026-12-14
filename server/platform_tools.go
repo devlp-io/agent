@@ -32,6 +32,7 @@ func (s *Server) platformTools() []actool.CoreTool {
 		s.toolSudoConfig(),
 		s.toolAndroidDevice(),
 		s.toolAndroidFrida(),
+		s.toolAndroidEmulator(),
 	}
 }
 
@@ -45,6 +46,7 @@ var platformToolKeys = []string{
 	"sudo_config",
 	"android_device",
 	"android_frida",
+	"android_emulator",
 }
 
 // ---- assets ----
@@ -791,6 +793,60 @@ func (s *Server) toolAndroidFrida() actool.CoreTool {
 				return actool.Text(out), nil
 			default:
 				return actool.Errorf("action must be setup|ps|run"), nil
+			}
+		})
+}
+
+func (s *Server) toolAndroidEmulator() actool.CoreTool {
+	return wrTool("android_emulator",
+		"Manage SOM-SCAN's built-in virtual Android Emulator (AVD) for fast, rooted dynamic APK testing without needing a physical phone.\n"+
+			"Actions:\n"+
+			"- status: check SDK/emulator installation, AVDs, and running serial (e.g. emulator-5554)\n"+
+			"- setup: install Android emulator + Android 11 x86_64 image and create somscan_avd if missing\n"+
+			"- start: boot somscan_avd headless and enable adb root\n"+
+			"- stop: shut down running emulator\n"+
+			"- wipe: cold-boot & wipe userdata for a clean retest",
+		objSchema(map[string]any{
+			"action": strParam("status | setup | start | stop | wipe"),
+			"avd":    strParam("optional AVD name (defaults to somscan_avd)"),
+		}, "action"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var req struct {
+				Action string `json:"action"`
+				AVD    string `json:"avd"`
+			}
+			if err := json.Unmarshal(in, &req); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			switch strings.ToLower(strings.TrimSpace(req.Action)) {
+			case "status":
+				b, _ := json.MarshalIndent(s.getEmulatorStatus(ctx), "", "  ")
+				return actool.Text(string(b)), nil
+			case "setup":
+				if err := s.startEmulatorSetup(); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text("Android emulator setup started in background; poll android_emulator(action='status') until avds is populated."), nil
+			case "start":
+				serial, err := s.startAndroidEmulator(ctx, req.AVD, false)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text("Emulator starting/ready on serial " + serial + ". Use android_device(action='devices') to verify boot completion."), nil
+			case "stop":
+				msg, err := s.stopAndroidEmulator(ctx)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text(msg), nil
+			case "wipe":
+				serial, err := s.startAndroidEmulator(ctx, req.AVD, true)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text("Emulator wiped and rebooting on serial " + serial), nil
+			default:
+				return actool.Errorf("action must be status|setup|start|stop|wipe"), nil
 			}
 		})
 }

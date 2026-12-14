@@ -1086,6 +1086,39 @@ export const api = {
     serial: string,
     payload: { package_name: string; script_name?: string; custom_script?: string; spawn?: boolean; timeout_sec?: number },
   ) => post<{ ok: boolean; output: string }>(`/android/devices/${encodeURIComponent(serial)}/frida/run`, payload),
+  androidEmulatorStatus: () =>
+    get<{
+      sdk_installed: boolean;
+      emulator_installed: boolean;
+      kvm_available: boolean;
+      kvm_accessible: boolean;
+      avds: string[];
+      running: boolean;
+      serial?: string;
+      device?: {
+        serial: string;
+        state: string;
+        model?: string;
+        android_version?: string;
+        sdk?: string;
+        abi?: string;
+        screen_size?: string;
+        rooted: boolean;
+        frida_running: boolean;
+        proxy_active: boolean;
+        transport?: string;
+      };
+      booting: boolean;
+      setup_running: boolean;
+      setup_log?: string;
+      error?: string;
+    }>("/android/emulator/status"),
+  androidEmulatorSetup: () => post<{ ok: boolean; message: string }>("/android/emulator/setup", {}),
+  androidEmulatorStart: (avd?: string, wipe = false) =>
+    post<{ ok: boolean; serial: string }>("/android/emulator/start", { avd: avd ?? "", wipe }),
+  androidEmulatorStop: () => post<{ ok: boolean; message: string }>("/android/emulator/stop", {}),
+  androidEmulatorWipe: (avd?: string) =>
+    post<{ ok: boolean; serial: string; wiped: boolean }>("/android/emulator/wipe", { avd: avd ?? "" }),
 
   // ---- Vulnerability IM push ----
   // Channels are multi-instance resources (several bots of the same kind, each with its own

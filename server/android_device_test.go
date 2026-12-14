@@ -87,10 +87,19 @@ func TestAndroidRoutesAndTools(t *testing.T) {
 
 	mux := http.NewServeMux()
 	s.registerAndroidRoutes(mux)
+	s.registerEmulatorRoutes(mux)
+
+	// GET /api/android/emulator/status should return 200 with sdk_installed boolean.
+	req := httptest.NewRequest(http.MethodGet, "/api/android/emulator/status", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/android/emulator/status status = %d, body = %s", rec.Code, rec.Body.String())
+	}
 
 	// GET /api/android/devices should return 200 with adb_installed boolean.
-	req := httptest.NewRequest(http.MethodGet, "/api/android/devices", nil)
-	rec := httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/android/devices", nil)
+	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/android/devices status = %d, body = %s", rec.Code, rec.Body.String())
@@ -136,11 +145,11 @@ func TestAndroidRoutesAndTools(t *testing.T) {
 	}
 
 	// Verify agent tools are defined and seeded to operational agents.
-	if s.toolAndroidDevice() == nil || s.toolAndroidFrida() == nil {
-		t.Fatalf("expected toolAndroidDevice and toolAndroidFrida to be non-nil")
+	if s.toolAndroidDevice() == nil || s.toolAndroidFrida() == nil || s.toolAndroidEmulator() == nil {
+		t.Fatalf("expected toolAndroidDevice, toolAndroidFrida, and toolAndroidEmulator to be non-nil")
 	}
 
-	for _, toolKey := range []string{"android_device", "android_frida"} {
+	for _, toolKey := range []string{"android_device", "android_frida", "android_emulator"} {
 		var agentsRaw []byte
 		if err := s.m.pg.QueryRow(`SELECT agents FROM tools WHERE key = $1`, toolKey).Scan(&agentsRaw); err != nil {
 			t.Fatalf("query tools(%s): %v", toolKey, err)

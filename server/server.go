@@ -165,6 +165,7 @@ type Server struct {
 	archiveStoreErr error
 	side            *sideQuestionState
 	strix           *strixRunnerManager
+	emu             *emulatorManager
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -327,6 +328,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
 	s.initStrix()
+	s.emu = &emulatorManager{}
 	return s
 }
 
@@ -944,6 +946,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
 	mux.HandleFunc("POST /api/settings/sudo/test", s.testSudoPassword)
 	s.registerAndroidRoutes(mux)
+	s.registerEmulatorRoutes(mux)
 	mux.HandleFunc("GET /api/report", s.getReport)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
