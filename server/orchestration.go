@@ -255,6 +255,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			"timeout_seconds":        map[string]any{"type": "integer", "description": "optional: task-level timeout (seconds). When it fires, a graceful wrap-up runs and the task enters the timeout terminal state; empty or 0 = no time limit"},
 			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "optional: planner heartbeat interval (seconds). When this much time has passed since the last planning round ended/the task started with no trigger in between → run one planning round (deadlock backstop + wakes the planner to supervise in-flight workers). Empty or 0 = default 600 (10min);"},
 			"seed_first_intent":      map[string]any{"type": "boolean", "description": "optional: enable for simple tasks to issue one seed intent at creation (content = description + goal) so a worker can start testing right away without waiting for the first planner round; default false (the standard plan-then-execute flow)."},
+			"engine_type":            strParam("optional: 'web' (default SOM-SCAN web pentester) or 'strix_app' (Strix autonomous APK/application pentester)"),
+			"apk_files":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "optional: absolute paths to uploaded .apk/.aab/.xapk/.zip files for engine_type='strix_app'"},
 		}, "description", "goal"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -268,6 +270,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				TimeoutSeconds       int             `json:"timeout_seconds"`
 				PlanHeartbeatSeconds int             `json:"plan_heartbeat_seconds"`
 				SeedFirstIntent      bool            `json:"seed_first_intent"`
+				EngineType           string          `json:"engine_type"`
+				APKFiles             []string        `json:"apk_files"`
 			}
 			_ = json.Unmarshal(in, &a)
 			if strings.TrimSpace(a.Description) == "" {
@@ -344,6 +348,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				PlanHeartbeatSeconds: a.PlanHeartbeatSeconds,
 				InterceptRules:       blockRules,
 				TargetGate:           gate,
+				EngineType:           db.NormalizeEngineType(a.EngineType),
+				APKFiles:             a.APKFiles,
 			})
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
