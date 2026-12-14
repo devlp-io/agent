@@ -342,6 +342,13 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.migrateStockBrowserMCP(); err != nil {
 		return fmt.Errorf("migrate browser mcp: %w", err)
 	}
+	// Seed the official REA (Reverse Engineer Anything, morluto/rea) stdio MCP server once.
+	if _, err := d.Exec(`
+INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
+VALUES ('rea', 'stdio', 'rea', '["--mcp"]', '{}', true)
+ON CONFLICT (name) DO NOTHING`); err != nil {
+		return fmt.Errorf("seed rea mcp: %w", err)
+	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
 	// also gets it. schema.sql is Exec'd on every startup, so it stays idempotent.
