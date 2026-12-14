@@ -679,6 +679,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedToolkiterAgent()            // seeds the "toolkiter" agent + ensure_toolkit bindings (one-time)
 	s.seedEnsureToolkitAllAgents()    // binds ensure_toolkit onto all operational agents (one-time)
 	s.seedSudoConfigAllAgents()       // binds sudo_config onto all operational agents (one-time)
+	s.seedChatAgentDuration()         // raises default 20m -> 60m run_seconds on auto/mainagent/toolkiter for heavy RE/build tasks (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
@@ -1100,6 +1101,26 @@ func (s *Server) seedSudoConfigAllAgents() {
 		}
 	}
 	log.Printf("[sudo] bound sudo_config to all operational agents")
+}
+
+// seedChatAgentDuration raises the default 1200s (20m) wall-clock cap on auto, mainagent,
+// and toolkiter to 3600s (60m) once per DB so multi-step reverse-engineering, decompile, patch,
+// compile, and resign sessions do not hit premature context deadlines mid-build.
+func (s *Server) seedChatAgentDuration() {
+	const flag = "chat_agents_run_seconds_3600_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+
+	for _, key := range []string{"auto", "mainagent", "toolkiter"} {
+		a, err := s.m.pg.GetAgentByKey(key)
+		if err == nil && a != nil && a.RunSecs == 1200 {
+			if err := s.m.pg.SetAgentRunSeconds(key, 3600); err != nil {
+				log.Printf("[agent] failed to raise run_seconds on %s: %v", key, err)
+			}
+		}
+	}
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so
