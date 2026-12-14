@@ -52,6 +52,9 @@ type strixTaskRun struct {
 	agentIntents map[string]*strixAgentIntent
 	findingSeen  map[string]bool
 	endpointSeen map[string]bool
+	stderrTail   []string
+	stderrMu     sync.Mutex
+	goalsSeeded  bool
 	modelName    string
 	profileName  string
 }
@@ -333,26 +336,8 @@ func (s *Server) startStrixTaskEngine(ctx context.Context, t *Task) {
 	s.engine.emitActivity(t, db.Activity{
 		Worker:  "planner",
 		Kind:    "round",
-		Summary: "Application / APK Pentesting (Strix Engine)",
+		Summary: "Application / APK Pentesting (Strix Engine) — analyzing target",
 	})
-	goals, _ := t.Store.ListByKind(db.KindGoal, 10)
-	if len(goals) == 0 {
-		gText := strings.TrimSpace(t.Goal)
-		if gText == "" {
-			gText = "Perform autonomous Application & APK penetration test and validate security findings"
-		}
-		origin, _ := t.Store.OriginFactID()
-		if gid, err := t.Store.AddNode(db.KindGoal, map[string]any{"text": gText}, 0, "open", "system", nil); err == nil {
-			if origin > 0 && gid > 0 {
-				_ = t.Store.Link(origin, db.RelSpawns, gid)
-			}
-		}
-		s.engine.emitActivity(t, db.Activity{
-			Worker:  "planner",
-			Kind:    "text",
-			Summary: "Goal seeded: " + gText,
-		})
-	}
 	s.engine.Run(s.ctx, t)
 }
 
@@ -496,7 +481,7 @@ func (m *strixRunnerManager) startProcess(ctx context.Context, t *Task) error {
 		Summary: fmt.Sprintf("Strix Engine launched (model: %s, APKs: %d, URLs: %d)", prof.Model, len(copiedAPKs), len(urls)),
 	})
 
-	go m.readStderr(t, stderr)
+	go m.readStderr(t, run, stderr)
 	go m.readStdoutAndWait(t, run, stdout, cmd)
 	return nil
 }
@@ -759,13 +744,19 @@ func extractTaskURLs(text string) []string {
 	return out
 }
 
-func (m *strixRunnerManager) readStderr(t *Task, r io.Reader) {
+func (m *strixRunnerManager) readStderr(t *Task, run *strixTaskRun, r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line != "" {
 			log.Printf("[strix:%s stderr] %s", t.ID, preview(line, 240))
+			run.stderrMu.Lock()
+			run.stderrTail = append(run.stderrTail, line)
+			if len(run.stderrTail) > 8 {
+				run.stderrTail = run.stderrTail[len(run.stderrTail)-8:]
+			}
+			run.stderrMu.Unlock()
 		}
 	}
 }
@@ -811,11 +802,19 @@ func (m *strixRunnerManager) readStdoutAndWait(t *Task, run *strixTaskRun, r io.
 	m.s.engine.started.Delete(t.ID)
 	if !stopped && !completed {
 		if waitErr != nil {
+			run.stderrMu.Lock()
+			tail := strings.Join(run.stderrTail, " | ")
+			run.stderrMu.Unlock()
+			errDetail := waitErr.Error()
+			if tail != "" {
+				errDetail += " — " + preview(tail, 400)
+			}
 			m.s.engine.emitActivity(t, db.Activity{
 				Worker:  "planner",
 				Kind:    "text",
 				IsError: true,
-				Summary: "Strix exited unexpectedly: " + waitErr.Error(),
+				Summary: "Strix exited unexpectedly: " + errDetail,
+				Detail:  tail,
 			})
 			_, _ = m.s.m.SetTaskStatusGuarded(t.ID, "failed", "strix_exit_error")
 		} else {
@@ -840,6 +839,34 @@ func (m *strixRunnerManager) handleBridgeEvent(t *Task, run *strixTaskRun, ev *s
 	case "agent":
 		if ev.AgentID == "" {
 			return
+		}
+		// Once the orchestrator or first specialist agent starts with an objective after analyzing the target,
+		// create the corresponding goal node if no goals exist yet (instead of pre-seeding before analysis).
+		if strings.TrimSpace(ev.Objective) != "" {
+			run.mu.Lock()
+			shouldCreateGoal := !run.goalsSeeded
+			if shouldCreateGoal {
+				run.goalsSeeded = true
+			}
+			run.mu.Unlock()
+			if shouldCreateGoal {
+				existingGoals, _ := t.Store.ListByKind(db.KindGoal, 5)
+				if len(existingGoals) == 0 {
+					goalText := strings.TrimSpace(t.Goal)
+					if goalText == "" {
+						goalText = ev.Objective
+					}
+					origin, _ := t.Store.OriginFactID()
+					if gid, err := t.Store.AddNode(db.KindGoal, map[string]any{"text": goalText}, 0, "open", "planner", nil); err == nil && origin > 0 && gid > 0 {
+						_ = t.Store.Link(origin, db.RelSpawns, gid)
+					}
+					m.s.engine.emitActivity(t, db.Activity{
+						Worker:  "planner",
+						Kind:    "text",
+						Summary: "Goal derived from analysis: " + goalText,
+					})
+				}
+			}
 		}
 		run.mu.Lock()
 		isRoot := ev.ParentAgentID == "" && (run.rootAgentID == "" || run.rootAgentID == ev.AgentID)
@@ -869,18 +896,18 @@ func (m *strixRunnerManager) handleBridgeEvent(t *Task, run *strixTaskRun, ev *s
 			if summary == "" {
 				summary = "Strix Agent " + ev.AgentID
 			}
-			var anchors []int64
-			if goals, err := t.Store.ListByKind(db.KindGoal, 1); err == nil && len(goals) > 0 {
-				anchors = []int64{goals[0].ID}
-			}
 			iid, err := t.Store.AddIntent(map[string]any{
 				"summary":         summary,
 				"strix_agent_id":  ev.AgentID,
 				"strix_parent_id": ev.ParentAgentID,
 				"agent_name":      ev.Name,
-			}, 1, anchors, "planner")
+			}, 1, nil, "planner")
 			if err != nil {
+				log.Printf("[strix:%s] AddIntent failed for agent %s: %v", t.ID, ev.AgentID, err)
 				return
+			}
+			if goals, gerr := t.Store.ListByKind(db.KindGoal, 1); gerr == nil && len(goals) > 0 {
+				_ = t.Store.Link(goals[0].ID, db.RelSpawns, iid)
 			}
 			tok, claimErr := t.Store.ClaimIntentToken(iid, "strix:"+ev.AgentID)
 			if claimErr != nil {
@@ -971,23 +998,25 @@ func (m *strixRunnerManager) handleBridgeEvent(t *Task, run *strixTaskRun, ev *s
 		run.mu.Unlock()
 
 		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
+		var anchors []int64
 		if m.s.m.Assets() != nil {
 			method := strings.ToUpper(firstNonEmpty(ev.Endpoint.Method, "GET"))
-			_, _ = m.s.m.Assets().UpsertEndpoint(db.UpsertEndpointReq{
+			if aid, aerr := m.s.m.Assets().UpsertEndpoint(db.UpsertEndpointReq{
 				URL:    u,
 				Method: method,
 				TaskID: taskNum,
-			})
+			}); aerr == nil && aid > 0 {
+				anchors = []int64{aid}
+			}
 		}
-		origin, _ := t.Store.OriginFactID()
-		var anchors []int64
-		if origin > 0 {
-			anchors = []int64{origin}
-		}
-		_, _ = t.Store.AddNode(db.KindFact, map[string]any{
+		if fid, ferr := t.Store.AddNode(db.KindFact, map[string]any{
 			"text": fmt.Sprintf("Discovered %s endpoint: %s", firstNonEmpty(ev.Endpoint.Classification, "app"), u),
 			"url":  u,
-		}, 1, "open", "strix", anchors)
+		}, 1, "open", "strix", anchors); ferr == nil && fid > 0 {
+			if origin, oerr := t.Store.OriginFactID(); oerr == nil && origin > 0 {
+				_ = t.Store.Link(origin, db.RelSpawns, fid)
+			}
+		}
 
 	case "finding":
 		if ev.Finding == nil {

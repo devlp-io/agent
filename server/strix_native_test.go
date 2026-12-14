@@ -47,6 +47,7 @@ func TestStrixNativeAPKTaskAndIngestion(t *testing.T) {
 	if _, err := m.PG().Exec(`UPDATE platform_users SET credit_balance_micros = 5000000, reserved_balance_micros = 0, status = 'active' WHERE id IN ('local-admin', 'local-devlp')`); err != nil {
 		t.Fatalf("seed credits: %v", err)
 	}
+	_, _ = m.PG().Exec(`DELETE FROM tasks`)
 
 	// Stage a dummy APK file inside workDir/drafts/strixdraft/uploads/.
 	stageDir := filepath.Join(workDir, "drafts", "strixdraft", "uploads")
@@ -151,7 +152,8 @@ print(json.dumps({"type":"status","status":"completed","summary":"APK Assessment
 		time.Sleep(40 * time.Millisecond)
 	}
 	if intentID == 0 {
-		t.Fatalf("expected Strix sub-agent to register native intent node")
+		acts, _, _ := taskObj.Store.ActivityList(nil, 0, 50)
+		t.Fatalf("expected Strix sub-agent to register native intent node; activities=%+v", acts)
 	}
 
 	// Steer the running Strix worker via SOM-SCAN's native worker message endpoint

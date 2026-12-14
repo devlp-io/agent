@@ -29,7 +29,14 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	if !s.engine.beginTaskOperation(t.ID) {
 		return
 	}
-	s.seed(t, seedText)
+	if t != nil && t.EngineType == "strix_app" {
+		// Only seed explicit http(s) URLs so uploaded .apk/.aab filenames aren't mistaken for domain names.
+		if urls := extractTaskURLs(seedText); len(urls) > 0 {
+			s.seed(t, strings.Join(urls, " "))
+		}
+	} else {
+		s.seed(t, seedText)
+	}
 	if seedFirstIntent {
 		s.seedFirstIntent(t)
 	}

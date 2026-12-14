@@ -177,8 +177,10 @@ def _compose_instructions(cfg: dict[str, Any]) -> str:
         )
 
     parts.append(
-        "Execution Standard: Use real tools to probe endpoints, inspect responses, validate every hypothesis, "
-        "record confirmed vulnerabilities with exact PoC steps via create_vulnerability_report, and call finish_scan when complete."
+        "Execution Standard & Goal Creation: First analyze the target / APK workspace (unpack, inspect AndroidManifest.xml, components, code, and endpoints) "
+        "to understand the attack surface. Do NOT invent goals before analyzing. After initial analysis, outline your concrete testing goals, "
+        "delegate specialized sub-agents, probe endpoints, validate every hypothesis with real tools, record confirmed vulnerabilities via "
+        "create_vulnerability_report, and call finish_scan when complete."
     )
     return "\n\n".join(parts)
 
@@ -205,7 +207,8 @@ async def _run_assessment(cfg_path: Path) -> int:
     from strix.core.runner import run_strix_scan
     from strix.report.state import ReportState, set_global_report_state
 
-    load_settings.cache_clear()
+    if hasattr(load_settings, "cache_clear"):
+        load_settings.cache_clear()
     _register_local_sandbox_backend()
 
     report_state = ReportState(run_name=scan_id)
