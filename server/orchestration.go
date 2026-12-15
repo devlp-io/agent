@@ -658,12 +658,16 @@ func (s *Server) seedOrchestrationTools() {
 		if t.Name() == "ensure_toolkit" {
 			bindings = json.RawMessage(`["auto","worker","pentest","toolkiter"]`)
 		}
+		if t.Name() == "monitor_finding" {
+			bindings = json.RawMessage(`["auto","mainagent","planner","worker","pentest","reporter","toolkiter"]`)
+		}
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()
 	s.seedPlannerDefaultBindings()
 	s.seedPlannerSpawnTaskBinding()
+	s.seedMonitorFindingAllAgents()
 	s.seedPlannerListAssetsBinding()
 	s.seedCompanyScopeRebind()
 	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
@@ -1183,6 +1187,23 @@ func (s *Server) seedPlannerSpawnTaskBinding() {
 	for _, agentKey := range []string{"planner", "mainagent"} {
 		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"spawn_task"}); err != nil {
 			log.Printf("[%s] spawn_task default binding failed: %v", agentKey, err)
+			return
+		}
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedMonitorFindingAllAgents binds monitor_finding to every operational agent
+// (orchestrators, planners, workers, pentest, reporter, toolkiter) so any agent
+// can record, update, and curate live Monitor artifacts on discovered findings.
+func (s *Server) seedMonitorFindingAllAgents() {
+	const flag = "monitor_finding_all_agents_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	for _, agentKey := range []string{"auto", "mainagent", "planner", "worker", "pentest", "reporter", "toolkiter"} {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"monitor_finding"}); err != nil {
+			log.Printf("[%s] monitor_finding default binding failed: %v", agentKey, err)
 			return
 		}
 	}

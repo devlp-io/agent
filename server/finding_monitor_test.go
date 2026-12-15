@@ -169,3 +169,94 @@ func int64Str(n int64) string {
 func init() {
 	_ = time.Now()
 }
+
+func TestMonitorFindingToolAndCRUD(t *testing.T) {
+	workDir := t.TempDir()
+	m, err := NewManager(workDir, "")
+	if err != nil {
+		db.SkipPGUnavailable(t, err)
+	}
+	defer m.Close()
+
+	if _, err := m.PG().UpsertPlatformUser("local-admin", "admin@test.local", "Admin", true, true); err != nil {
+		t.Fatalf("upsert user: %v", err)
+	}
+	_, _ = m.PG().Exec(`DELETE FROM tasks`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := New(ctx, m, "", workDir, workDir)
+	defer stopTestServer(t, s, cancel)
+
+	taskObj, err := m.CreateTaskWithOptions("Agent Monitor Test", "Verify monitor_finding tool", db.TaskCreateOptions{Name: "Agent Monitor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fID, err := m.PG().AddFinding(atoi64Default(taskObj.ID, 0), 0, "IDOR", "Account takeover", "critical", "Test", "Evidence", "worker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tool := s.toolMonitorFinding()
+	// 1. Agent adds an account with embedded login URL
+	addIn, _ := json.Marshal(map[string]any{
+		"action":     "add",
+		"finding_id": fID,
+		"item_type":  "account",
+		"label":      "Admin Account",
+		"username":   "root@example.com",
+		"password":   "S3cret!",
+		"login_url":  "https://app.example.com/login",
+	})
+	addRes, err := tool.Call(ctx, addIn, nil)
+	if err != nil || addRes.IsError {
+		t.Fatalf("tool add failed: err=%v res=%+v", err, addRes)
+	}
+	var added db.FindingMonitorItem
+	_ = json.Unmarshal([]byte(addRes.Flatten()), &added)
+	if added.ID <= 0 || added.ItemType != "account" {
+		t.Fatalf("unexpected added item: %+v", added)
+	}
+
+	// 2. Verify monitor_finding is bound to all operational agents
+	tools, err := m.PG().ListTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agentSet = map[string]bool{}
+	for _, tl := range tools {
+		if tl.Key == "monitor_finding" {
+			for _, ag := range tl.Agents {
+				agentSet[ag] = true
+			}
+			break
+		}
+	}
+	for _, agentKey := range []string{"auto", "mainagent", "planner", "worker", "pentest", "reporter", "toolkiter"} {
+		if !agentSet[agentKey] {
+			t.Fatalf("expected agent %q to have monitor_finding bound in %+v", agentKey, agentSet)
+		}
+	}
+
+	// 3. Agent updates and deletes item cleanly
+	updIn, _ := json.Marshal(map[string]any{
+		"action":     "update",
+		"finding_id": fID,
+		"item_id":    added.ID,
+		"label":      "SuperAdmin Account",
+	})
+	updRes, err := tool.Call(ctx, updIn, nil)
+	if err != nil || updRes.IsError || !strings.Contains(updRes.Flatten(), "SuperAdmin Account") {
+		t.Fatalf("tool update failed: %+v err=%v", updRes, err)
+	}
+
+	delIn, _ := json.Marshal(map[string]any{
+		"action":     "delete",
+		"finding_id": fID,
+		"item_id":    added.ID,
+	})
+	delRes, err := tool.Call(ctx, delIn, nil)
+	if err != nil || delRes.IsError {
+		t.Fatalf("tool delete failed: %+v err=%v", delRes, err)
+	}
+}

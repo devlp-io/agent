@@ -2774,5 +2774,17 @@
   "IDOR +1": "IDOR +1",
   "Follow redirects": "Raac jihaynta",
   "Request body (JSON, form, or raw payload)": "Jirka codsiga (JSON, foom, ama xog cayriin)",
-  "Send a request to inspect live output.": "Dir codsi si aad u aragto natiijada tooska ah."
+  "Send a request to inspect live output.": "Dir codsi si aad u aragto natiijada tooska ah.",
+  "Add Monitor Item": "Ku Dar Shay Kormeere",
+  "Account & Login": "Akoon & Gelitaan",
+  "Leaked Image": "Sawir La Helay",
+  "Token / Key": "Token / Fure",
+  "Exposed Bucket": "Kayd Furan",
+  "PoC Request": "Codsi PoC",
+  "Leaked Record": "Xog La Shaaciyay",
+  "Label (optional)": "Calaamad (ikhtiyaari)",
+  "Username / Email / Phone": "Magaca / Iimaylka / Taleefanka",
+  "Login URL (https://...)": "URL-ka Gelitaanka (https://...)",
+  "Body (optional)": "Xogta (ikhtiyaari)",
+  "Leaked JSON / PII / configuration": "JSON / PII / habayn la shaaciyay"
 }

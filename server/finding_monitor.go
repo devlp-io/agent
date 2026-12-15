@@ -19,16 +19,19 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 type monitorImageItem struct {
+	ItemID int64  `json:"item_id,omitempty"`
 	Label  string `json:"label"`
-	Source string `json:"source"` // remote | workspace | bucket
+	Source string `json:"source"` // remote | workspace | bucket | agent | operator
 	URL    string `json:"url,omitempty"`
 	Path   string `json:"path,omitempty"`
 }
 
 type monitorAccountItem struct {
+	ItemID   int64  `json:"item_id,omitempty"`
 	Username string `json:"username"`
 	Password string `json:"password,omitempty"`
 	Role     string `json:"role,omitempty"`
@@ -39,6 +42,7 @@ type monitorAccountItem struct {
 }
 
 type monitorTokenItem struct {
+	ItemID     int64          `json:"item_id,omitempty"`
 	Kind       string         `json:"kind"` // jwt | api_key | bearer | secret
 	Value      string         `json:"value"`
 	Label      string         `json:"label,omitempty"`
@@ -48,17 +52,29 @@ type monitorTokenItem struct {
 }
 
 type monitorCurlCommand struct {
+	ItemID  int64             `json:"item_id,omitempty"`
+	Label   string            `json:"label,omitempty"`
 	Raw     string            `json:"raw"`
 	Method  string            `json:"method"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    string            `json:"body,omitempty"`
+	Source  string            `json:"source,omitempty"`
 }
 
 type monitorBucketRef struct {
+	ItemID   int64  `json:"item_id,omitempty"`
 	Provider string `json:"provider"` // firebase | gcs | s3
 	Name     string `json:"name"`
 	ListURL  string `json:"list_url"`
+	Source   string `json:"source,omitempty"`
+}
+
+type monitorRecordItem struct {
+	ItemID  int64  `json:"item_id,omitempty"`
+	Label   string `json:"label,omitempty"`
+	Content string `json:"content"`
+	Source  string `json:"source"`
 }
 
 type monitorPayload struct {
@@ -72,6 +88,7 @@ type monitorPayload struct {
 	CurLs        []monitorCurlCommand `json:"curl_commands"`
 	Emails       []string             `json:"emails"`
 	JSONSnippets []string             `json:"json_snippets"`
+	Records      []monitorRecordItem  `json:"records"`
 }
 
 var (
@@ -93,6 +110,9 @@ func (s *Server) registerFindingMonitor(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/image", s.proxyMonitorImage)
 	mux.HandleFunc("POST "+base+"/bucket", s.browseMonitorBucket)
 	mux.HandleFunc("POST "+base+"/request", s.executeMonitorRequest)
+	mux.HandleFunc("POST "+base+"/items", s.addFindingMonitorItemHandler)
+	mux.HandleFunc("PATCH "+base+"/items/{itemId}", s.updateFindingMonitorItemHandler)
+	mux.HandleFunc("DELETE "+base+"/items/{itemId}", s.deleteFindingMonitorItemHandler)
 }
 
 func (s *Server) resolveMonitorFinding(w http.ResponseWriter, r *http.Request) (*db.DBFinding, *FindingDTO, bool) {
@@ -165,6 +185,108 @@ func (s *Server) getFindingMonitor(w http.ResponseWriter, r *http.Request) {
 		CurLs:        make([]monitorCurlCommand, 0),
 		Emails:       make([]string, 0),
 		JSONSnippets: make([]string, 0),
+		Records:      make([]monitorRecordItem, 0),
+	}
+
+	// Merge persisted agent/operator Monitor items first so they carry item_id and show live updates.
+	if items, err := s.m.pg.ListFindingMonitorItems(r.Context(), f.ID); err == nil {
+		for _, it := range items {
+			d := it.Data
+			str := func(k string) string {
+				if v, ok := d[k].(string); ok {
+					return strings.TrimSpace(v)
+				}
+				return ""
+			}
+			src := it.Source
+			if src == "" {
+				src = "agent"
+			}
+			switch it.ItemType {
+			case "image":
+				out.Images = append(out.Images, monitorImageItem{
+					ItemID: it.ID,
+					Label:  firstNonEmpty(it.Label, filepath.Base(str("url")), filepath.Base(str("path")), "Image"),
+					Source: src,
+					URL:    str("url"),
+					Path:   str("path"),
+				})
+			case "account":
+				out.Accounts = append(out.Accounts, monitorAccountItem{
+					ItemID:   it.ID,
+					Username: str("username"),
+					Password: str("password"),
+					Role:     str("role"),
+					LoginURL: str("login_url"),
+					Source:   src,
+					Note:     firstNonEmpty(str("note"), it.Label),
+				})
+			case "token":
+				val := str("token")
+				if val == "" {
+					val = str("value")
+				}
+				hdr, claims := decodeJWTParts(val)
+				out.Tokens = append(out.Tokens, monitorTokenItem{
+					ItemID:     it.ID,
+					Kind:       firstNonEmpty(str("token_kind"), "secret"),
+					Value:      val,
+					Label:      firstNonEmpty(it.Label, str("token_kind"), "Token"),
+					HeaderJSON: hdr,
+					ClaimsJSON: claims,
+					Source:     src,
+				})
+			case "bucket":
+				lu := str("list_url")
+				if lu == "" {
+					lu = str("url")
+				}
+				out.Buckets = append(out.Buckets, monitorBucketRef{
+					ItemID:   it.ID,
+					Provider: firstNonEmpty(str("provider"), "firebase"),
+					Name:     firstNonEmpty(it.Label, str("name"), lu),
+					ListURL:  lu,
+					Source:   src,
+				})
+			case "url":
+				if u := str("url"); u != "" {
+					out.URLs = append(out.URLs, u)
+				}
+			case "curl":
+				hdrs := map[string]string{}
+				if rawH, ok := d["headers"].(map[string]any); ok {
+					for k, v := range rawH {
+						if vs, ok := v.(string); ok {
+							hdrs[k] = vs
+						}
+					}
+				}
+				rawCmd := str("raw")
+				u := str("url")
+				method := strings.ToUpper(firstNonEmpty(str("method"), "GET"))
+				body := str("body")
+				if rawCmd == "" && u != "" {
+					rawCmd = fmt.Sprintf("curl -X %s %s", method, u)
+				}
+				out.CurLs = append(out.CurLs, monitorCurlCommand{
+					ItemID:  it.ID,
+					Label:   it.Label,
+					Raw:     rawCmd,
+					Method:  method,
+					URL:     u,
+					Headers: hdrs,
+					Body:    body,
+					Source:  src,
+				})
+			case "record":
+				out.Records = append(out.Records, monitorRecordItem{
+					ItemID:  it.ID,
+					Label:   firstNonEmpty(it.Label, "Record"),
+					Content: firstNonEmpty(str("content"), str("text")),
+					Source:  src,
+				})
+			}
+		}
 	}
 
 	seenURL := map[string]bool{}
@@ -851,4 +973,288 @@ func (s *Server) executeMonitorRequest(w http.ResponseWriter, r *http.Request) {
 		"body":        bodyStr,
 		"body_base64": bodyB64,
 	})
+}
+
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func (s *Server) addFindingMonitorItemHandler(w http.ResponseWriter, r *http.Request) {
+	f, dto, ok := s.resolveMonitorFinding(w, r)
+	if !ok {
+		return
+	}
+	if dto.Inherited {
+		writeErr(w, 403, "inherited findings are read-only")
+		return
+	}
+	var req struct {
+		ItemType string         `json:"item_type"`
+		Label    string         `json:"label"`
+		Data     map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	it, err := s.m.pg.AddFindingMonitorItem(r.Context(), f.ID, req.ItemType, req.Label, req.Data, "operator", "operator")
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 201, it)
+}
+
+func (s *Server) updateFindingMonitorItemHandler(w http.ResponseWriter, r *http.Request) {
+	f, dto, ok := s.resolveMonitorFinding(w, r)
+	if !ok {
+		return
+	}
+	if dto.Inherited {
+		writeErr(w, 403, "inherited findings are read-only")
+		return
+	}
+	itemID, err := strconv.ParseInt(r.PathValue("itemId"), 10, 64)
+	if err != nil || itemID <= 0 {
+		writeErr(w, 400, "invalid item id")
+		return
+	}
+	var req struct {
+		Label *string        `json:"label"`
+		Data  map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	it, err := s.m.pg.UpdateFindingMonitorItem(r.Context(), f.ID, itemID, req.Label, req.Data)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if it == nil {
+		writeErr(w, 404, "monitor item not found")
+		return
+	}
+	writeJSON(w, 200, it)
+}
+
+func (s *Server) deleteFindingMonitorItemHandler(w http.ResponseWriter, r *http.Request) {
+	f, dto, ok := s.resolveMonitorFinding(w, r)
+	if !ok {
+		return
+	}
+	if dto.Inherited {
+		writeErr(w, 403, "inherited findings are read-only")
+		return
+	}
+	itemID, err := strconv.ParseInt(r.PathValue("itemId"), 10, 64)
+	if err != nil || itemID <= 0 {
+		writeErr(w, 400, "invalid item id")
+		return
+	}
+	deleted, err := s.m.pg.DeleteFindingMonitorItem(r.Context(), f.ID, itemID)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if !deleted {
+		writeErr(w, 404, "monitor item not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": true, "id": itemID})
+}
+
+func (s *Server) toolMonitorFinding() actool.CoreTool {
+	return wrTool("monitor_finding",
+		"Manage live Vulnerability Monitor artifacts on a finding so operators can view leaked images, exposed buckets, leaked accounts + embedded login URLs, tokens/JWTs, executable PoC requests, and structured records in real time.\n"+
+			"Actions:\n"+
+			"- list: list persisted Monitor items (with item_id) for finding_id\n"+
+			"- add: attach a new item_type ('image'|'account'|'token'|'bucket'|'url'|'curl'|'record') to finding_id\n"+
+			"- update: update an existing item by item_id\n"+
+			"- delete: remove an item by item_id",
+		objSchema(map[string]any{
+			"action":     strParam("list | add | update | delete"),
+			"finding_id": map[string]any{"type": "integer", "description": "target finding id"},
+			"item_id":    map[string]any{"type": "integer", "description": "monitor item id (required for update/delete)"},
+			"item_type":  strParam("image | account | token | bucket | url | curl | record (required for add)"),
+			"label":      strParam("short human title (e.g. 'Admin Account', 'Leaked Receipt PNG', 'Public Firebase Bucket')"),
+			"url":        strParam("URL (image URL, endpoint URL, bucket list_url, or PoC URL)"),
+			"path":       strParam("workspace image path (e.g. /.../screenshot.png)"),
+			"username":   strParam("leaked account username, email, or phone"),
+			"password":   strParam("leaked account password"),
+			"role":       strParam("account role (e.g. admin, user)"),
+			"login_url":  strParam("login portal or auth endpoint URL for operator testing"),
+			"token":      strParam("leaked JWT, API key, or bearer token"),
+			"token_kind": strParam("jwt | api_key | bearer | secret"),
+			"provider":   strParam("bucket provider: firebase | s3 | gcs"),
+			"method":     strParam("HTTP method for curl/PoC (GET|POST|PUT|DELETE|...)"),
+			"headers":    map[string]any{"type": "object", "description": "optional HTTP headers map for curl/PoC"},
+			"body":       strParam("optional HTTP body for curl/PoC"),
+			"raw":        strParam("optional raw curl command"),
+			"content":    strParam("structured leaked record or JSON payload"),
+			"note":       strParam("short note"),
+		}, "action", "finding_id"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Action    string            `json:"action"`
+				FindingID json.RawMessage   `json:"finding_id"`
+				ItemID    json.RawMessage   `json:"item_id"`
+				ItemType  string            `json:"item_type"`
+				Label     string            `json:"label"`
+				URL       string            `json:"url"`
+				Path      string            `json:"path"`
+				Username  string            `json:"username"`
+				Password  string            `json:"password"`
+				Role      string            `json:"role"`
+				LoginURL  string            `json:"login_url"`
+				Token     string            `json:"token"`
+				TokenKind string            `json:"token_kind"`
+				Provider  string            `json:"provider"`
+				Method    string            `json:"method"`
+				Headers   map[string]string `json:"headers"`
+				Body      string            `json:"body"`
+				Raw       string            `json:"raw"`
+				Content   string            `json:"content"`
+				Note      string            `json:"note"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf(fmt.Sprintf("invalid json: %v", err)), nil
+			}
+			fid := parseProfileID(a.FindingID)
+			if fid <= 0 {
+				return actool.Errorf("finding_id is required"), nil
+			}
+			f, err := s.m.pg.GetFinding(fid)
+			if err != nil {
+				return actool.Errorf(fmt.Sprintf("lookup finding: %v", err)), nil
+			}
+			if f == nil {
+				return actool.Errorf(fmt.Sprintf("finding #%d not found", fid)), nil
+			}
+
+			buildData := func() map[string]any {
+				d := map[string]any{}
+				if strings.TrimSpace(a.URL) != "" {
+					d["url"] = strings.TrimSpace(a.URL)
+					d["list_url"] = strings.TrimSpace(a.URL)
+				}
+				if strings.TrimSpace(a.Path) != "" {
+					d["path"] = strings.TrimSpace(a.Path)
+				}
+				if strings.TrimSpace(a.Username) != "" {
+					d["username"] = strings.TrimSpace(a.Username)
+				}
+				if a.Password != "" {
+					d["password"] = a.Password
+				}
+				if strings.TrimSpace(a.Role) != "" {
+					d["role"] = strings.TrimSpace(a.Role)
+				}
+				if strings.TrimSpace(a.LoginURL) != "" {
+					d["login_url"] = strings.TrimSpace(a.LoginURL)
+				}
+				if strings.TrimSpace(a.Token) != "" {
+					d["token"] = strings.TrimSpace(a.Token)
+				}
+				if strings.TrimSpace(a.TokenKind) != "" {
+					d["token_kind"] = strings.TrimSpace(a.TokenKind)
+				}
+				if strings.TrimSpace(a.Provider) != "" {
+					d["provider"] = strings.TrimSpace(a.Provider)
+				}
+				if strings.TrimSpace(a.Method) != "" {
+					d["method"] = strings.ToUpper(strings.TrimSpace(a.Method))
+				}
+				if len(a.Headers) > 0 {
+					d["headers"] = a.Headers
+				}
+				if a.Body != "" {
+					d["body"] = a.Body
+				}
+				if strings.TrimSpace(a.Raw) != "" {
+					d["raw"] = strings.TrimSpace(a.Raw)
+				}
+				if strings.TrimSpace(a.Content) != "" {
+					d["content"] = strings.TrimSpace(a.Content)
+				}
+				if strings.TrimSpace(a.Note) != "" {
+					d["note"] = strings.TrimSpace(a.Note)
+				}
+				return d
+			}
+
+			emitMonActivity := func(summary string) {
+				if s.engine == nil || f.TaskID == nil || *f.TaskID <= 0 {
+					return
+				}
+				if t, ok := s.m.Task(strconv.FormatInt(*f.TaskID, 10)); ok {
+					s.engine.emitActivity(t, db.Activity{
+						Worker:  "agent",
+						Kind:    "text",
+						Summary: summary,
+					})
+				}
+			}
+
+			switch strings.ToLower(strings.TrimSpace(a.Action)) {
+			case "list":
+				items, err := s.m.pg.ListFindingMonitorItems(ctx, fid)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				b, _ := json.MarshalIndent(items, "", "  ")
+				return actool.Text(string(b)), nil
+			case "add":
+				it, err := s.m.pg.AddFindingMonitorItem(ctx, fid, a.ItemType, a.Label, buildData(), "agent", "agent")
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				emitMonActivity(fmt.Sprintf("Monitor #%d updated: added %s (%s)", fid, it.ItemType, firstNonEmpty(it.Label, "item")))
+				b, _ := json.Marshal(it)
+				return actool.Text(string(b)), nil
+			case "update":
+				iid := parseProfileID(a.ItemID)
+				if iid <= 0 {
+					return actool.Errorf("item_id is required for update"), nil
+				}
+				var lbl *string
+				if strings.TrimSpace(a.Label) != "" {
+					s := strings.TrimSpace(a.Label)
+					lbl = &s
+				}
+				it, err := s.m.pg.UpdateFindingMonitorItem(ctx, fid, iid, lbl, buildData())
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				if it == nil {
+					return actool.Errorf(fmt.Sprintf("monitor item #%d not found on finding #%d", iid, fid)), nil
+				}
+				emitMonActivity(fmt.Sprintf("Monitor #%d updated: modified item #%d (%s)", fid, it.ID, it.ItemType))
+				b, _ := json.Marshal(it)
+				return actool.Text(string(b)), nil
+			case "delete":
+				iid := parseProfileID(a.ItemID)
+				if iid <= 0 {
+					return actool.Errorf("item_id is required for delete"), nil
+				}
+				ok, err := s.m.pg.DeleteFindingMonitorItem(ctx, fid, iid)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				if !ok {
+					return actool.Errorf(fmt.Sprintf("monitor item #%d not found on finding #%d", iid, fid)), nil
+				}
+				emitMonActivity(fmt.Sprintf("Monitor #%d updated: deleted item #%d", fid, iid))
+				return actool.Text(fmt.Sprintf("deleted monitor item %d from finding %d", iid, fid)), nil
+			default:
+				return actool.Errorf("action must be list|add|update|delete"), nil
+			}
+		})
 }

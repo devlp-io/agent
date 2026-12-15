@@ -714,6 +714,19 @@ export const api = {
     const blob = await res.blob();
     return URL.createObjectURL(blob);
   },
+  monitorAddItem: (
+    id: string,
+    payload: { item_type: string; label?: string; data: Record<string, unknown> },
+    contextTaskId?: string,
+  ) =>
+    post<{ id: number }>(
+      `/exploration/findings/${id}/monitor/items${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
+      payload,
+    ),
+  monitorDeleteItem: (id: string, itemId: number, contextTaskId?: string) =>
+    del<{ deleted: boolean; id: number }>(
+      `/exploration/findings/${id}/monitor/items/${itemId}${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
+    ),
   findingTraffic: (id: string, contextTask?: string) =>
     get<FindingTraffic>(
       `/exploration/findings/${id}/traffic${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,

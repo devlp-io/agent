@@ -33,6 +33,7 @@ func (s *Server) platformTools() []actool.CoreTool {
 		s.toolAndroidDevice(),
 		s.toolAndroidFrida(),
 		s.toolAndroidEmulator(),
+		s.toolMonitorFinding(),
 	}
 }
 
@@ -43,6 +44,7 @@ var platformToolKeys = []string{
 	"create_mcp", "update_mcp",
 	"delete_assets_by_host",
 	"ensure_toolkit",
+	"monitor_finding",
 	"sudo_config",
 	"android_device",
 	"android_frida",

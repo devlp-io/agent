@@ -1878,13 +1878,15 @@ export interface TamperDryRunResult extends TamperDryRunIO {
 }
 
 export interface MonitorImageItem {
+  item_id?: number;
   label: string;
-  source: "remote" | "workspace" | "bucket" | string;
+  source: "remote" | "workspace" | "bucket" | "agent" | "operator" | string;
   url?: string;
   path?: string;
 }
 
 export interface MonitorAccountItem {
+  item_id?: number;
   username: string;
   password?: string;
   role?: string;
@@ -1895,6 +1897,7 @@ export interface MonitorAccountItem {
 }
 
 export interface MonitorTokenItem {
+  item_id?: number;
   kind: "jwt" | "api_key" | "bearer" | "secret" | string;
   value: string;
   label?: string;
@@ -1904,17 +1907,29 @@ export interface MonitorTokenItem {
 }
 
 export interface MonitorCurlCommand {
+  item_id?: number;
+  label?: string;
   raw: string;
   method: string;
   url: string;
   headers?: Record<string, string>;
   body?: string;
+  source?: string;
 }
 
 export interface MonitorBucketRef {
+  item_id?: number;
   provider: string;
   name: string;
   list_url: string;
+  source?: string;
+}
+
+export interface MonitorRecordItem {
+  item_id?: number;
+  label?: string;
+  content: string;
+  source: string;
 }
 
 export interface FindingMonitorData {
@@ -1928,6 +1943,7 @@ export interface FindingMonitorData {
   curl_commands: MonitorCurlCommand[];
   emails: string[];
   json_snippets: string[];
+  records?: MonitorRecordItem[];
 }
 
 export interface MonitorBucketObject {
