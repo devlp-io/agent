@@ -1876,3 +1876,74 @@ export interface TamperDryRunResult extends TamperDryRunIO {
   changed: boolean;
   lines: TamperTraceLine[] | null;
 }
+
+export interface MonitorImageItem {
+  label: string;
+  source: "remote" | "workspace" | "bucket" | string;
+  url?: string;
+  path?: string;
+}
+
+export interface MonitorAccountItem {
+  username: string;
+  password?: string;
+  role?: string;
+  login_url?: string;
+  source: string;
+  masked?: boolean;
+  note?: string;
+}
+
+export interface MonitorTokenItem {
+  kind: "jwt" | "api_key" | "bearer" | "secret" | string;
+  value: string;
+  label?: string;
+  header?: Record<string, unknown>;
+  claims?: Record<string, unknown>;
+  source: string;
+}
+
+export interface MonitorCurlCommand {
+  raw: string;
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface MonitorBucketRef {
+  provider: string;
+  name: string;
+  list_url: string;
+}
+
+export interface FindingMonitorData {
+  finding: Finding;
+  images: MonitorImageItem[];
+  accounts: MonitorAccountItem[];
+  tokens: MonitorTokenItem[];
+  urls: string[];
+  login_urls: string[];
+  buckets: MonitorBucketRef[];
+  curl_commands: MonitorCurlCommand[];
+  emails: string[];
+  json_snippets: string[];
+}
+
+export interface MonitorBucketObject {
+  name: string;
+  url: string;
+  is_image: boolean;
+}
+
+export interface MonitorRequestResult {
+  status: number;
+  status_text: string;
+  duration_ms: number;
+  headers: Record<string, string>;
+  content_type: string;
+  is_image: boolean;
+  body: string;
+  body_base64?: string;
+}
+

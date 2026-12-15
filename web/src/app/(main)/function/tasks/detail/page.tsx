@@ -53,6 +53,7 @@ import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
 import { AndroidDeviceWorkspace } from "@/components/android-device-workspace";
+import { VulnerabilityMonitor } from "@/components/vulnerability-monitor";
 import { setVisibleInterval } from "@/lib/polling";
 
 const TABS = [
@@ -69,6 +70,7 @@ const TABS = [
   { value: "report", label: t("Report") },
   { value: "emulator", label: "Emulator" },
   { value: "device", label: "Device" },
+  { value: "monitor", label: t("Monitor") },
 ];
 
 function taskProfileIDs(task: Task): string[] {
@@ -484,6 +486,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="device" className="mt-0">
           <AndroidDeviceWorkspace mode="device" taskId={id} apkFiles={task.apk_files} />
+        </TabsContent>
+        <TabsContent value="monitor" className="mt-0">
+          <VulnerabilityMonitor taskId={id} />
         </TabsContent>
       </div>
     </Tabs>

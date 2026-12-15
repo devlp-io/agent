@@ -176,6 +176,11 @@ function FindingDetailInner() {
           {finding.inherited && finding.source_task_id && (
             <Badge variant="outline">{t("Source task #{id} · read-only", { id: finding.source_task_id })}</Badge>
           )}
+          <Button asChild variant="outline" size="sm" className="ml-auto h-7 px-2.5 text-xs">
+            <Link href={`/function/monitor?finding=${finding.finding_id ?? finding.id}`}>
+              {t("Monitor")} <ArrowUpRightIcon className="ml-1 size-3" />
+            </Link>
+          </Button>
         </div>
         <TabsList>
           <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>

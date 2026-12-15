@@ -47,9 +47,12 @@ import type {
   FindingReportState,
   FindingStats,
   FindingStatus,
+  FindingMonitorData,
   FindingsPage,
   FindingTraffic,
   FindingTrafficDetail,
+  MonitorBucketObject,
+  MonitorRequestResult,
   IntentAsset,
   InterceptApprovalFilter,
   InterceptApprovalRow,
@@ -670,6 +673,47 @@ export const api = {
     get<Finding>(
       `/exploration/findings/${id}${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
     ),
+  findingMonitor: (id: string, contextTaskId?: string) =>
+    get<FindingMonitorData>(
+      `/exploration/findings/${id}/monitor${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
+    ),
+  monitorBrowseBucket: (id: string, list_url: string, contextTaskId?: string) =>
+    post<{ status: number; count: number; items: MonitorBucketObject[] | null }>(
+      `/exploration/findings/${id}/monitor/bucket${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
+      { list_url },
+    ),
+  monitorExecuteRequest: (
+    id: string,
+    payload: {
+      method: string;
+      url: string;
+      headers?: Record<string, string>;
+      body?: string;
+      follow_redirects?: boolean;
+    },
+    contextTaskId?: string,
+  ) =>
+    post<MonitorRequestResult>(
+      `/exploration/findings/${id}/monitor/request${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
+      payload,
+    ),
+  monitorFetchImageObjectURL: async (
+    id: string,
+    opts: { url?: string; path?: string },
+    contextTaskId?: string,
+  ): Promise<string> => {
+    const params = new URLSearchParams();
+    if (opts.url) params.set("url", opts.url);
+    if (opts.path) params.set("path", opts.path);
+    if (contextTaskId) params.set("context_task", contextTaskId);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/exploration/findings/${id}/monitor/image?${params.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
   findingTraffic: (id: string, contextTask?: string) =>
     get<FindingTraffic>(
       `/exploration/findings/${id}/traffic${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
