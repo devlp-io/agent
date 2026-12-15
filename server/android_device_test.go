@@ -144,6 +144,27 @@ func TestAndroidRoutesAndTools(t *testing.T) {
 		t.Fatalf("POST pin-port invalid serial status = %d, want 400", rec.Code)
 	}
 
+	// Verify emulator profiles recommendation and Play Store catalog.
+	profs := buildEmulatorProfiles(emulatorHostSpecs{RAMTotalMB: 7800, CPUCores: 8, KVMAccessible: true}, []string{"somscan_avd"})
+	if len(profs) < 4 {
+		t.Fatalf("expected >= 4 emulator profiles, got %d", len(profs))
+	}
+	var hasRec, hasPlay, hasHighIncompat bool
+	for _, p := range profs {
+		if p.Recommended && p.Installed {
+			hasRec = true
+		}
+		if p.GooglePlay {
+			hasPlay = true
+		}
+		if p.Tier == "high" && !p.Compatible {
+			hasHighIncompat = true
+		}
+	}
+	if !hasRec || !hasPlay || !hasHighIncompat {
+		t.Fatalf("profile checks failed: rec=%v play=%v highIncompat=%v", hasRec, hasPlay, hasHighIncompat)
+	}
+
 	// Verify agent tools are defined and seeded to operational agents.
 	if s.toolAndroidDevice() == nil || s.toolAndroidFrida() == nil || s.toolAndroidEmulator() == nil {
 		t.Fatalf("expected toolAndroidDevice, toolAndroidFrida, and toolAndroidEmulator to be non-nil")

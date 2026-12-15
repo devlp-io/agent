@@ -823,7 +823,7 @@ func (s *Server) toolAndroidEmulator() actool.CoreTool {
 				b, _ := json.MarshalIndent(s.getEmulatorStatus(ctx), "", "  ")
 				return actool.Text(string(b)), nil
 			case "setup":
-				if err := s.startEmulatorSetup(); err != nil {
+				if err := s.startEmulatorSetup(req.AVD); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
 				return actool.Text("Android emulator setup started in background; poll android_emulator(action='status') until avds is populated."), nil

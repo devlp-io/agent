@@ -64,6 +64,7 @@ export function AndroidDeviceWorkspace({
 
   // Virtual Emulator state (when mode === "emulator")
   const [emuStatus, setEmuStatus] = React.useState<Awaited<ReturnType<typeof api.androidEmulatorStatus>> | null>(null);
+  const [selectedProfileId, setSelectedProfileId] = React.useState<string>("");
   const [emuBusy, setEmuBusy] = React.useState(false);
 
   // Wireless ADB pairing & connection
@@ -78,6 +79,7 @@ export function AndroidDeviceWorkspace({
   const [rightTab, setRightTab] = React.useState<"broadcast" | "tools">("broadcast");
   const [inputText, setInputText] = React.useState("");
   const imgRef = React.useRef<HTMLImageElement>(null);
+  const dragStartRef = React.useRef<{ x: number; y: number; clientX: number; clientY: number } | null>(null);
 
   // Packages, APK install, Frida & Logcat
   const [packages, setPackages] = React.useState<string[]>([]);
@@ -101,7 +103,19 @@ export function AndroidDeviceWorkspace({
       ]);
       setAdbAvailable(r.adb_available);
       setFridaVersion(r.frida_version ?? "");
-      if (emu) setEmuStatus(emu);
+      if (emu) {
+        setEmuStatus(emu);
+        const profs = emu.profiles ?? [];
+        if (profs.length > 0) {
+          setSelectedProfileId((cur) => {
+            if (cur && profs.some((p) => p.id === cur)) return cur;
+            const active = profs.find((p) => p.avd_name === emu.active_avd);
+            const rec = profs.find((p) => p.recommended);
+            const inst = profs.find((p) => p.installed);
+            return active?.id ?? rec?.id ?? inst?.id ?? profs[0].id;
+          });
+        }
+      }
       const all = r.devices ?? [];
       const filtered = isEmuMode
         ? all.filter((d) => d.serial.startsWith("emulator-"))
@@ -178,18 +192,47 @@ export function AndroidDeviceWorkspace({
     return [Number(m[1]) || 1080, Number(m[2]) || 2400];
   }
 
-  async function handleScreenClick(e: React.MouseEvent<HTMLImageElement>) {
-    if (!activeDevice || activeDevice.state !== "device" || !imgRef.current) return;
+  function pointerToDeviceXY(clientX: number, clientY: number): [number, number] | null {
+    if (!activeDevice || !imgRef.current) return null;
     const rect = imgRef.current.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (rect.width <= 0 || rect.height <= 0) return null;
     const [fallbackW, fallbackH] = parseScreenDims(activeDevice.screen_size);
     const w = imgRef.current.naturalWidth || fallbackW;
     const h = imgRef.current.naturalHeight || fallbackH;
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * w);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * h);
+    const x = Math.max(0, Math.min(w, Math.round(((clientX - rect.left) / rect.width) * w)));
+    const y = Math.max(0, Math.min(h, Math.round(((clientY - rect.top) / rect.height) * h)));
+    return [x, y];
+  }
+
+  function handleScreenPointerDown(e: React.PointerEvent<HTMLImageElement>) {
+    if (!activeDevice || activeDevice.state !== "device") return;
+    e.preventDefault();
+    const coords = pointerToDeviceXY(e.clientX, e.clientY);
+    if (!coords) return;
+    dragStartRef.current = { x: coords[0], y: coords[1], clientX: e.clientX, clientY: e.clientY };
+  }
+
+  async function handleScreenPointerUp(e: React.PointerEvent<HTMLImageElement>) {
+    const start = dragStartRef.current;
+    dragStartRef.current = null;
+    if (!start || !activeDevice || activeDevice.state !== "device") return;
+    const end = pointerToDeviceXY(e.clientX, e.clientY);
+    if (!end) return;
+    const dist = Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY);
     try {
-      await api.androidInput(activeDevice.serial, { action: "tap", x, y });
-      setTimeout(() => setScreenTick(Date.now()), 350);
+      if (dist >= 12) {
+        await api.androidInput(activeDevice.serial, {
+          action: "swipe",
+          x: start.x,
+          y: start.y,
+          x2: end[0],
+          y2: end[1],
+          duration_ms: 280,
+        });
+      } else {
+        await api.androidInput(activeDevice.serial, { action: "tap", x: start.x, y: start.y });
+      }
+      setTimeout(() => setScreenTick(Date.now()), 320);
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -271,113 +314,171 @@ export function AndroidDeviceWorkspace({
         </CardHeader>
         <CardContent className="grid gap-4">
           {isEmuMode ? (
-            <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <Badge variant={emuStatus?.running ? "default" : emuStatus?.booting ? "secondary" : "outline"}>
-                    {emuStatus?.running
-                      ? `Running (${emuStatus.serial || "emulator-5554"})`
-                      : emuStatus?.booting
-                        ? "Booting Android..."
-                        : emuStatus?.setup_running
-                          ? "Installing Emulator..."
-                          : "Stopped"}
-                  </Badge>
-                  <span className="text-muted-foreground">
-                    AVD: <span className="font-mono text-foreground">{emuStatus?.avds?.[0] || "somscan_avd"}</span> · 720×1280 · Rooted x86_64
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(!emuStatus?.emulator_installed || (emuStatus?.avds?.length ?? 0) === 0) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={emuBusy || !!emuStatus?.setup_running}
-                      onClick={async () => {
-                        setEmuBusy(true);
-                        try {
-                          const r = await api.androidEmulatorSetup();
-                          toast.success(r.message);
-                          await loadDevices();
-                        } catch (e) {
-                          toast.error((e as Error).message);
-                        } finally {
-                          setEmuBusy(false);
-                        }
-                      }}
-                    >
-                      {emuStatus?.setup_running ? <Loader2Icon className="size-3.5 animate-spin" /> : <PackageIcon className="size-3.5" />}
-                      {emuStatus?.setup_running ? "Installing..." : "Setup Emulator"}
-                    </Button>
+            (() => {
+              const profs = emuStatus?.profiles ?? [];
+              const selProf = profs.find((p) => p.id === selectedProfileId) ?? profs.find((p) => p.recommended) ?? profs[0];
+              const host = emuStatus?.host_specs;
+              return (
+                <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Badge variant={emuStatus?.running ? "default" : emuStatus?.booting ? "secondary" : "outline"}>
+                        {emuStatus?.running
+                          ? `Running (${emuStatus.serial || "emulator-5554"})`
+                          : emuStatus?.booting
+                            ? "Booting Android..."
+                            : emuStatus?.setup_running
+                              ? "Installing Image..."
+                              : "Stopped"}
+                      </Badge>
+                      {host && host.ram_total_mb > 0 && (
+                        <span className="text-muted-foreground">
+                          This PC: <span className="font-mono text-foreground">{(host.ram_total_mb / 1024).toFixed(1)} GB RAM · {host.cpu_cores} Cores</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selProf && !selProf.installed && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={emuBusy || !!emuStatus?.setup_running}
+                          onClick={async () => {
+                            setEmuBusy(true);
+                            try {
+                              const r = await api.androidEmulatorSetup(selProf.id);
+                              toast.success(`${r.message} (${selProf.name})`);
+                              await loadDevices();
+                            } catch (e) {
+                              toast.error((e as Error).message);
+                            } finally {
+                              setEmuBusy(false);
+                            }
+                          }}
+                        >
+                          {emuStatus?.setup_running ? <Loader2Icon className="size-3.5 animate-spin" /> : <PackageIcon className="size-3.5" />}
+                          {emuStatus?.setup_running ? "Downloading..." : "Download & Setup"}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={emuBusy || !!emuStatus?.setup_running || !!emuStatus?.running || !emuStatus?.emulator_installed || !selProf?.installed}
+                        onClick={async () => {
+                          setEmuBusy(true);
+                          try {
+                            const r = await api.androidEmulatorStart(selProf?.avd_name || selProf?.id);
+                            toast.success(`Emulator starting on ${r.serial} — ready in ~15-30s`);
+                            await loadDevices();
+                          } catch (e) {
+                            toast.error((e as Error).message);
+                          } finally {
+                            setEmuBusy(false);
+                          }
+                        }}
+                      >
+                        {emuStatus?.booting ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
+                        {emuStatus?.booting ? "Booting..." : "Start Emulator"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={emuBusy || !emuStatus?.running}
+                        onClick={async () => {
+                          setEmuBusy(true);
+                          try {
+                            const r = await api.androidEmulatorStop();
+                            toast.success(r.message);
+                            await loadDevices();
+                          } catch (e) {
+                            toast.error((e as Error).message);
+                          } finally {
+                            setEmuBusy(false);
+                          }
+                        }}
+                      >
+                        <SquareIcon className="size-3.5" /> Stop
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={emuBusy || !!emuStatus?.setup_running || !emuStatus?.emulator_installed || !selProf?.installed}
+                        onClick={async () => {
+                          setEmuBusy(true);
+                          try {
+                            const r = await api.androidEmulatorWipe(selProf?.avd_name || selProf?.id);
+                            toast.success(`Wiping & rebooting ${r.serial}`);
+                            await loadDevices();
+                          } catch (e) {
+                            toast.error((e as Error).message);
+                          } finally {
+                            setEmuBusy(false);
+                          }
+                        }}
+                      >
+                        <Trash2Icon className="size-3.5" /> Wipe Data
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Multi-Phone Tier Catalog (Low-End, Small, Medium, High + Google Play) */}
+                  {profs.length > 0 && (
+                    <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+                      {profs.map((p) => {
+                        const selected = p.id === selProf?.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSelectedProfileId(p.id)}
+                            className={`flex flex-col gap-1.5 rounded-md border p-2.5 text-left transition-colors ${
+                              selected ? "border-primary bg-primary/10" : "border-border/70 bg-background/40 hover:bg-muted/40"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <span className="text-xs font-semibold">{p.name}</span>
+                              <div className="flex flex-wrap gap-1">
+                                {p.recommended && (
+                                  <Badge className="bg-emerald-600 px-1.5 py-0 text-[10px] text-white">Recommended</Badge>
+                                )}
+                                {p.installed && (
+                                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">Ready</Badge>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <span className="font-mono">{p.width}×{p.height}</span>
+                              <span>·</span>
+                              <span className="font-mono">{p.ram_mb}MB</span>
+                              <span>·</span>
+                              <span>{p.cores}C</span>
+                              {p.google_play && (
+                                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] text-sky-400">Play Store</Badge>
+                              )}
+                              {p.rooted && (
+                                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] text-amber-400">Rooted</Badge>
+                              )}
+                              {!p.compatible && (
+                                <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">Heavy</Badge>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              {!p.compatible && p.compat_note ? p.compat_note : p.description}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                  <Button
-                    size="sm"
-                    disabled={emuBusy || !!emuStatus?.setup_running || !!emuStatus?.running || !emuStatus?.emulator_installed}
-                    onClick={async () => {
-                      setEmuBusy(true);
-                      try {
-                        const r = await api.androidEmulatorStart(emuStatus?.avds?.[0]);
-                        toast.success(`Emulator starting on ${r.serial} — ready in ~15-30s`);
-                        await loadDevices();
-                      } catch (e) {
-                        toast.error((e as Error).message);
-                      } finally {
-                        setEmuBusy(false);
-                      }
-                    }}
-                  >
-                    {emuStatus?.booting ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
-                    {emuStatus?.booting ? "Booting..." : "Start Emulator"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={emuBusy || !emuStatus?.running}
-                    onClick={async () => {
-                      setEmuBusy(true);
-                      try {
-                        const r = await api.androidEmulatorStop();
-                        toast.success(r.message);
-                        await loadDevices();
-                      } catch (e) {
-                        toast.error((e as Error).message);
-                      } finally {
-                        setEmuBusy(false);
-                      }
-                    }}
-                  >
-                    <SquareIcon className="size-3.5" /> Stop
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={emuBusy || !!emuStatus?.setup_running || !emuStatus?.emulator_installed}
-                    onClick={async () => {
-                      setEmuBusy(true);
-                      try {
-                        const r = await api.androidEmulatorWipe(emuStatus?.avds?.[0]);
-                        toast.success(`Wiping & rebooting ${r.serial}`);
-                        await loadDevices();
-                      } catch (e) {
-                        toast.error((e as Error).message);
-                      } finally {
-                        setEmuBusy(false);
-                      }
-                    }}
-                  >
-                    <Trash2Icon className="size-3.5" /> Wipe Data
-                  </Button>
+
+                  {(emuStatus?.setup_running || emuStatus?.setup_log) && !emuStatus?.running && (
+                    <pre className="max-h-36 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
+                      {emuStatus.setup_log}
+                    </pre>
+                  )}
+                  {emuStatus?.error && <p className="text-xs text-destructive">{emuStatus.error}</p>}
                 </div>
-              </div>
-              {(emuStatus?.setup_running || emuStatus?.setup_log) && !emuStatus?.running && (
-                <pre className="max-h-36 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
-                  {emuStatus.setup_log}
-                </pre>
-              )}
-              {emuStatus?.error && (
-                <p className="text-xs text-destructive">{emuStatus.error}</p>
-              )}
-            </div>
+              );
+            })()
           ) : (
             <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-2">
               <div className="grid gap-2">
@@ -535,7 +636,7 @@ export function AndroidDeviceWorkspace({
         <Card className="h-fit">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <div>
-              <CardTitle className="text-sm font-semibold">Live Screen (Click to Tap)</CardTitle>
+              <CardTitle className="text-sm font-semibold">Live Screen (Tap or Drag to Swipe)</CardTitle>
               <CardDescription className="text-[11px]">
                 {activeDevice && activeDevice.state === "device"
                   ? `${activeDevice.model || activeDevice.serial} · ${activeDevice.screen_size || "ready"}`
@@ -563,10 +664,13 @@ export function AndroidDeviceWorkspace({
                     ref={imgRef}
                     src={api.androidScreenshotUrl(activeDevice.serial, screenTick)}
                     alt="Android Device Screen"
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
                     onLoad={() => scheduleNextScreen()}
                     onError={() => scheduleNextScreen()}
-                    onClick={(e) => void handleScreenClick(e)}
-                    className="max-h-[500px] w-auto cursor-crosshair object-contain select-none"
+                    onPointerDown={(e) => handleScreenPointerDown(e)}
+                    onPointerUp={(e) => void handleScreenPointerUp(e)}
+                    className="max-h-[500px] w-auto cursor-crosshair touch-none object-contain select-none"
                   />
                 </div>
                 <div className="flex flex-wrap justify-center gap-1.5">

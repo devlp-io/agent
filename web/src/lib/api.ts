@@ -1092,7 +1092,36 @@ export const api = {
       emulator_installed: boolean;
       kvm_available: boolean;
       kvm_accessible: boolean;
+      host_specs?: {
+        ram_total_mb: number;
+        ram_avail_mb: number;
+        cpu_cores: number;
+        disk_free_gb: number;
+        kvm_accessible: boolean;
+      };
+      profiles?: Array<{
+        id: string;
+        avd_name: string;
+        name: string;
+        tier: "low" | "small" | "medium" | "high";
+        android_version: string;
+        api: number;
+        system_image: string;
+        ram_mb: number;
+        cores: number;
+        width: number;
+        height: number;
+        dpi: number;
+        google_play: boolean;
+        rooted: boolean;
+        description: string;
+        installed: boolean;
+        compatible: boolean;
+        recommended: boolean;
+        compat_note?: string;
+      }>;
       avds: string[];
+      active_avd?: string;
       running: boolean;
       serial?: string;
       device?: {
@@ -1113,12 +1142,13 @@ export const api = {
       setup_log?: string;
       error?: string;
     }>("/android/emulator/status"),
-  androidEmulatorSetup: () => post<{ ok: boolean; message: string }>("/android/emulator/setup", {}),
-  androidEmulatorStart: (avd?: string, wipe = false) =>
-    post<{ ok: boolean; serial: string }>("/android/emulator/start", { avd: avd ?? "", wipe }),
+  androidEmulatorSetup: (profile_id?: string) =>
+    post<{ ok: boolean; message: string }>("/android/emulator/setup", { profile_id: profile_id ?? "" }),
+  androidEmulatorStart: (avdOrProfile?: string, wipe = false) =>
+    post<{ ok: boolean; serial: string }>("/android/emulator/start", { avd: avdOrProfile ?? "", wipe }),
   androidEmulatorStop: () => post<{ ok: boolean; message: string }>("/android/emulator/stop", {}),
-  androidEmulatorWipe: (avd?: string) =>
-    post<{ ok: boolean; serial: string; wiped: boolean }>("/android/emulator/wipe", { avd: avd ?? "" }),
+  androidEmulatorWipe: (avdOrProfile?: string) =>
+    post<{ ok: boolean; serial: string; wiped: boolean }>("/android/emulator/wipe", { avd: avdOrProfile ?? "" }),
 
   // ---- Vulnerability IM push ----
   // Channels are multi-instance resources (several bots of the same kind, each with its own

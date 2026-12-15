@@ -10,30 +10,68 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
+type emulatorHostSpecs struct {
+	RAMTotalMB    int  `json:"ram_total_mb"`
+	RAMAvailMB    int  `json:"ram_avail_mb"`
+	CPUCores      int  `json:"cpu_cores"`
+	DiskFreeGB    int  `json:"disk_free_gb"`
+	KVMAccessible bool `json:"kvm_accessible"`
+}
+
+type emulatorProfileInfo struct {
+	ID          string `json:"id"`
+	AVDName     string `json:"avd_name"`
+	Name        string `json:"name"`
+	Tier        string `json:"tier"` // low | small | medium | high
+	AndroidVer  string `json:"android_version"`
+	API         int    `json:"api"`
+	SystemImage string `json:"system_image"`
+	PlatformPkg string `json:"platform_pkg"`
+	RAMMB       int    `json:"ram_mb"`
+	Cores       int    `json:"cores"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	DPI         int    `json:"dpi"`
+	GooglePlay  bool   `json:"google_play"`
+	Rooted      bool   `json:"rooted"`
+	Description string `json:"description"`
+	Installed   bool   `json:"installed"`
+	Compatible  bool   `json:"compatible"`
+	Recommended bool   `json:"recommended"`
+	CompatNote  string `json:"compat_note,omitempty"`
+}
+
 type emulatorStatusResp struct {
-	SDKInstalled      bool                `json:"sdk_installed"`
-	EmulatorInstalled bool                `json:"emulator_installed"`
-	KVMAvailable      bool                `json:"kvm_available"`
-	KVMAccessible     bool                `json:"kvm_accessible"`
-	AVDs              []string            `json:"avds"`
-	Running           bool                `json:"running"`
-	Serial            string              `json:"serial,omitempty"`
-	Device            *androidDeviceInfo  `json:"device,omitempty"`
-	Booting           bool                `json:"booting"`
-	SetupRunning      bool                `json:"setup_running"`
-	SetupLog          string              `json:"setup_log,omitempty"`
-	Error             string              `json:"error,omitempty"`
+	SDKInstalled      bool                  `json:"sdk_installed"`
+	EmulatorInstalled bool                  `json:"emulator_installed"`
+	KVMAvailable      bool                  `json:"kvm_available"`
+	KVMAccessible     bool                  `json:"kvm_accessible"`
+	HostSpecs         emulatorHostSpecs     `json:"host_specs"`
+	Profiles          []emulatorProfileInfo `json:"profiles"`
+	AVDs              []string              `json:"avds"`
+	ActiveAVD         string                `json:"active_avd,omitempty"`
+	Running           bool                  `json:"running"`
+	Serial            string                `json:"serial,omitempty"`
+	Device            *androidDeviceInfo    `json:"device,omitempty"`
+	Booting           bool                  `json:"booting"`
+	SetupRunning      bool                  `json:"setup_running"`
+	SetupLog          string                `json:"setup_log,omitempty"`
+	Error             string                `json:"error,omitempty"`
 }
 
 type emulatorManager struct {
 	mu           sync.Mutex
 	setupRunning bool
 	booting      bool
+	activeAVD    string
 	setupLog     strings.Builder
 	lastErr      string
 }
@@ -146,14 +184,183 @@ func (s *Server) registerEmulatorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/android/emulator/wipe", s.androidEmulatorWipe)
 }
 
+func detectHostSpecs(kvmOK bool) emulatorHostSpecs {
+	specs := emulatorHostSpecs{
+		CPUCores:      runtime.NumCPU(),
+		KVMAccessible: kvmOK,
+	}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				kb, _ := strconv.Atoi(fields[1])
+				switch fields[0] {
+				case "MemTotal:":
+					specs.RAMTotalMB = kb / 1024
+				case "MemAvailable:":
+					specs.RAMAvailMB = kb / 1024
+				}
+			}
+		}
+	}
+	var st syscall.Statfs_t
+	if home, err := os.UserHomeDir(); err == nil && syscall.Statfs(home, &st) == nil {
+		specs.DiskFreeGB = int((st.Bavail * uint64(st.Bsize)) / (1024 * 1024 * 1024))
+	}
+	return specs
+}
+
+func defaultEmulatorProfiles() []emulatorProfileInfo {
+	return []emulatorProfileInfo{
+		{
+			ID:          "low_aosp_10",
+			AVDName:     "somscan_low",
+			Name:        "Low-End Compact (Android 10)",
+			Tier:        "low",
+			AndroidVer:  "10",
+			API:         29,
+			SystemImage: "system-images;android-29;default;x86_64",
+			PlatformPkg: "platforms;android-29",
+			RAMMB:       1024,
+			Cores:       1,
+			Width:       540,
+			Height:      960,
+			DPI:         240,
+			GooglePlay:  false,
+			Rooted:      true,
+			Description: "Ultra-lightweight 540x960 rooted device for low-RAM PCs.",
+		},
+		{
+			ID:          "small_play_11",
+			AVDName:     "somscan_small_play",
+			Name:        "Small Phone + Play Store (Android 11)",
+			Tier:        "small",
+			AndroidVer:  "11",
+			API:         30,
+			SystemImage: "system-images;android-30;google_apis_playstore;x86_64",
+			PlatformPkg: "platforms;android-30",
+			RAMMB:       1536,
+			Cores:       2,
+			Width:       720,
+			Height:      1280,
+			DPI:         280,
+			GooglePlay:  true,
+			Rooted:      false,
+			Description: "Compact 720p Android 11 with Google Play Store & GMS.",
+		},
+		{
+			ID:          "medium_aosp_11",
+			AVDName:     "somscan_avd",
+			Name:        "Medium Pentest Phone (Android 11 Rooted)",
+			Tier:        "medium",
+			AndroidVer:  "11",
+			API:         30,
+			SystemImage: "system-images;android-30;default;x86_64",
+			PlatformPkg: "platforms;android-30",
+			RAMMB:       1536,
+			Cores:       2,
+			Width:       720,
+			Height:      1280,
+			DPI:         280,
+			GooglePlay:  false,
+			Rooted:      true,
+			Description: "Fast 720p rooted AOSP image with adb root & Frida support.",
+		},
+		{
+			ID:          "medium_play_13",
+			AVDName:     "somscan_medium_play",
+			Name:        "Medium Phone + Play Store (Android 13)",
+			Tier:        "medium",
+			AndroidVer:  "13",
+			API:         33,
+			SystemImage: "system-images;android-33;google_apis_playstore;x86_64",
+			PlatformPkg: "platforms;android-33",
+			RAMMB:       2048,
+			Cores:       2,
+			Width:       1080,
+			Height:      2400,
+			DPI:         420,
+			GooglePlay:  true,
+			Rooted:      false,
+			Description: "1080p modern Android 13 with Google Play Store, GMS & Play Services.",
+		},
+		{
+			ID:          "high_play_14",
+			AVDName:     "somscan_high_play",
+			Name:        "High-End Flagship + Play Store (Android 14)",
+			Tier:        "high",
+			AndroidVer:  "14",
+			API:         34,
+			SystemImage: "system-images;android-34;google_apis_playstore;x86_64",
+			PlatformPkg: "platforms;android-34",
+			RAMMB:       4096,
+			Cores:       4,
+			Width:       1440,
+			Height:      3120,
+			DPI:         560,
+			GooglePlay:  true,
+			Rooted:      false,
+			Description: "Flagship 1440p Android 14 with Google Play Store (needs >=10 GB host RAM).",
+		},
+	}
+}
+
+func buildEmulatorProfiles(specs emulatorHostSpecs, installedAVDs []string) []emulatorProfileInfo {
+	installedSet := make(map[string]bool, len(installedAVDs))
+	for _, a := range installedAVDs {
+		installedSet[a] = true
+	}
+	profiles := defaultEmulatorProfiles()
+
+	// Pick the best recommended profile based on host RAM, CPU cores, and KVM.
+	recID := "medium_aosp_11"
+	if specs.RAMTotalMB > 0 && specs.RAMTotalMB < 4500 {
+		recID = "low_aosp_10"
+	} else if specs.RAMTotalMB >= 12000 && specs.CPUCores >= 6 && specs.KVMAccessible {
+		recID = "medium_play_13"
+	}
+
+	for i := range profiles {
+		p := &profiles[i]
+		p.Installed = installedSet[p.AVDName]
+		p.Recommended = p.ID == recID
+		p.Compatible = true
+		if specs.RAMTotalMB > 0 && p.RAMMB > (specs.RAMTotalMB*60)/100 {
+			p.Compatible = false
+			p.CompatNote = fmt.Sprintf("Needs ~%d GB host RAM (PC has %.1f GB)", (p.RAMMB*2)/1024, float64(specs.RAMTotalMB)/1024.0)
+		} else if p.Cores > specs.CPUCores && specs.CPUCores > 0 {
+			p.Compatible = false
+			p.CompatNote = fmt.Sprintf("Needs %d CPU cores (PC has %d)", p.Cores, specs.CPUCores)
+		} else if !specs.KVMAccessible && p.Tier == "high" {
+			p.Compatible = false
+			p.CompatNote = "Requires KVM acceleration"
+		}
+	}
+	return profiles
+}
+
+func findEmulatorProfile(idOrAVD string) emulatorProfileInfo {
+	q := strings.TrimSpace(idOrAVD)
+	for _, p := range defaultEmulatorProfiles() {
+		if p.ID == q || p.AVDName == q {
+			return p
+		}
+	}
+	return defaultEmulatorProfiles()[2] // medium_aosp_11
+}
+
 func (s *Server) getEmulatorStatus(ctx context.Context) emulatorStatusResp {
 	kvmAvail, kvmAccess := checkKVM()
+	specs := detectHostSpecs(kvmAccess)
+	avds := listAVDs()
 	resp := emulatorStatusResp{
 		SDKInstalled:      resolveSDKTool("sdkmanager") != "",
 		EmulatorInstalled: resolveEmulatorBinary() != "",
 		KVMAvailable:      kvmAvail,
 		KVMAccessible:     kvmAccess,
-		AVDs:              listAVDs(),
+		HostSpecs:         specs,
+		Profiles:          buildEmulatorProfiles(specs, avds),
+		AVDs:              avds,
 	}
 	if devs, err := listAndroidDevices(ctx); err == nil {
 		for i := range devs {
@@ -169,6 +376,7 @@ func (s *Server) getEmulatorStatus(ctx context.Context) emulatorStatusResp {
 	if s.emu != nil {
 		s.emu.mu.Lock()
 		resp.Booting = s.emu.booting && !resp.Running
+		resp.ActiveAVD = s.emu.activeAVD
 		resp.SetupRunning = s.emu.setupRunning
 		resp.SetupLog = s.emu.setupLog.String()
 		resp.Error = s.emu.lastErr
@@ -186,10 +394,11 @@ func (s *Server) androidEmulatorStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.getEmulatorStatus(r.Context()))
 }
 
-func (s *Server) startEmulatorSetup() error {
+func (s *Server) startEmulatorSetup(profileID string) error {
 	if s.emu == nil {
 		return fmt.Errorf("emulator manager not initialized")
 	}
+	prof := findEmulatorProfile(profileID)
 	s.emu.mu.Lock()
 	if s.emu.setupRunning {
 		s.emu.mu.Unlock()
@@ -206,8 +415,12 @@ func (s *Server) startEmulatorSetup() error {
 			s.emu.setupRunning = false
 			s.emu.mu.Unlock()
 		}()
-		s.emu.appendLog("[setup 1/4] Preparing Android SDK Emulator + AOSP Android 11 (x86_64)...")
+		s.emu.appendLog(fmt.Sprintf("[setup 1/4] Preparing %s (%s)...", prof.Name, prof.AVDName))
 		sdk := androidSDKRoot()
+		playLine := ""
+		if prof.GooglePlay {
+			playLine = "PlayStore.enabled=true\n"
+		}
 		script := fmt.Sprintf(`
 set -euo pipefail
 SDK_ROOT=%q
@@ -226,23 +439,27 @@ fi
 export ANDROID_SDK_ROOT="$SDK_ROOT"
 export ANDROID_HOME="$SDK_ROOT"
 export PATH="$CMDLINE_DIR/bin:$SDK_ROOT/emulator:$SDK_ROOT/platform-tools:$PATH"
-echo "[setup 2/4] Installing emulator + Android 11 x86_64 image..."
+echo "[setup 2/4] Installing %s + %s..."
 yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "emulator" "platforms;android-30" "system-images;android-30;default;x86_64"
+sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "emulator" %q %q
 ln -sf "$SDK_ROOT/emulator/emulator" "$HOME/.local/bin/emulator"
 ln -sf "$CMDLINE_DIR/bin/avdmanager" "$HOME/.local/bin/avdmanager"
 ln -sf "$CMDLINE_DIR/bin/sdkmanager" "$HOME/.local/bin/sdkmanager"
-echo "[setup 3/4] Creating somscan_avd (720x1280, 1536MB RAM)..."
-if ! avdmanager list avd 2>/dev/null | grep -q "Name: somscan_avd"; then
-  echo "no" | avdmanager create avd -n somscan_avd -k "system-images;android-30;default;x86_64" --device "pixel_4" --force
+echo "[setup 3/4] Creating %s (%dx%d, %dMB RAM)..."
+if ! avdmanager list avd 2>/dev/null | grep -q "Name: %s"; then
+  echo "no" | avdmanager create avd -n %q -k %q --device "pixel_4" --force
 fi
-AVD_CFG="$HOME/.android/avd/somscan_avd.avd/config.ini"
+AVD_CFG="$HOME/.android/avd/%s.avd/config.ini"
 if [ -f "$AVD_CFG" ]; then
-  sed -i '/^hw.ramSize=/d;/^hw.lcd.width=/d;/^hw.lcd.height=/d;/^hw.lcd.density=/d;/^hw.keyboard=/d' "$AVD_CFG"
-  printf 'hw.ramSize=1536\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=280\nhw.keyboard=yes\n' >> "$AVD_CFG"
+  sed -i '/^hw.ramSize=/d;/^hw.lcd.width=/d;/^hw.lcd.height=/d;/^hw.lcd.density=/d;/^hw.keyboard=/d;/^PlayStore.enabled=/d' "$AVD_CFG"
+  printf 'hw.ramSize=%d\nhw.lcd.width=%d\nhw.lcd.height=%d\nhw.lcd.density=%d\nhw.keyboard=yes\n%s' >> "$AVD_CFG"
 fi
-echo "[setup 4/4] Emulator & somscan_avd ready."
-`, sdk)
+echo "[setup 4/4] %s (%s) ready."
+`, sdk, prof.PlatformPkg, prof.SystemImage, prof.PlatformPkg, prof.SystemImage,
+			prof.AVDName, prof.Width, prof.Height, prof.DPI,
+			prof.AVDName, prof.AVDName, prof.SystemImage, prof.AVDName,
+			prof.RAMMB, prof.Width, prof.Height, prof.DPI, playLine,
+			prof.Name, prof.AVDName)
 		cmd := exec.CommandContext(s.ctx, "bash", "-lc", script)
 		pr, pw, pipeErr := os.Pipe()
 		if pipeErr != nil {
@@ -297,7 +514,11 @@ echo "[setup 4/4] Emulator & somscan_avd ready."
 }
 
 func (s *Server) androidEmulatorSetup(w http.ResponseWriter, r *http.Request) {
-	if err := s.startEmulatorSetup(); err != nil {
+	var req struct {
+		ProfileID string `json:"profile_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := s.startEmulatorSetup(req.ProfileID); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -321,6 +542,18 @@ func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool
 				break
 			}
 		}
+	}
+	prof := findEmulatorProfile(avd)
+	if prof.ID == strings.TrimSpace(avd) {
+		avd = prof.AVDName
+	}
+	memMB := prof.RAMMB
+	if memMB <= 0 {
+		memMB = 1536
+	}
+	cores := prof.Cores
+	if cores <= 0 {
+		cores = 2
 	}
 
 	if !wipe {
@@ -366,8 +599,8 @@ func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool
 		"-no-boot-anim",
 		"-no-metrics",
 		"-gpu", "swiftshader_indirect",
-		"-memory", "1536",
-		"-cores", "2",
+		"-memory", strconv.Itoa(memMB),
+		"-cores", strconv.Itoa(cores),
 	}
 	if wipe {
 		args = append(args, "-wipe-data", "-no-snapshot-load")
@@ -393,6 +626,7 @@ func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool
 	if s.emu != nil {
 		s.emu.mu.Lock()
 		s.emu.booting = true
+		s.emu.activeAVD = avd
 		s.emu.lastErr = ""
 		s.emu.mu.Unlock()
 	}
@@ -463,11 +697,16 @@ func (s *Server) stopAndroidEmulator(ctx context.Context) (string, error) {
 
 func (s *Server) androidEmulatorStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AVD  string `json:"avd"`
-		Wipe bool   `json:"wipe"`
+		AVD       string `json:"avd"`
+		ProfileID string `json:"profile_id"`
+		Wipe      bool   `json:"wipe"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	serial, err := s.startAndroidEmulator(r.Context(), req.AVD, req.Wipe)
+	target := strings.TrimSpace(req.AVD)
+	if target == "" {
+		target = strings.TrimSpace(req.ProfileID)
+	}
+	serial, err := s.startAndroidEmulator(r.Context(), target, req.Wipe)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -486,10 +725,15 @@ func (s *Server) androidEmulatorStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) androidEmulatorWipe(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AVD string `json:"avd"`
+		AVD       string `json:"avd"`
+		ProfileID string `json:"profile_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	serial, err := s.startAndroidEmulator(r.Context(), req.AVD, true)
+	target := strings.TrimSpace(req.AVD)
+	if target == "" {
+		target = strings.TrimSpace(req.ProfileID)
+	}
+	serial, err := s.startAndroidEmulator(r.Context(), target, true)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
