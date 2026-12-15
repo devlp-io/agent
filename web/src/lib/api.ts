@@ -1144,8 +1144,8 @@ export const api = {
     }>("/android/emulator/status"),
   androidEmulatorSetup: (profile_id?: string) =>
     post<{ ok: boolean; message: string }>("/android/emulator/setup", { profile_id: profile_id ?? "" }),
-  androidEmulatorStart: (avdOrProfile?: string, wipe = false) =>
-    post<{ ok: boolean; serial: string }>("/android/emulator/start", { avd: avdOrProfile ?? "", wipe }),
+  androidEmulatorStart: (avdOrProfile?: string, wipe = false, restart = false) =>
+    post<{ ok: boolean; serial: string }>("/android/emulator/start", { avd: avdOrProfile ?? "", wipe, restart }),
   androidEmulatorStop: () => post<{ ok: boolean; message: string }>("/android/emulator/stop", {}),
   androidEmulatorWipe: (avdOrProfile?: string) =>
     post<{ ok: boolean; serial: string; wiped: boolean }>("/android/emulator/wipe", { avd: avdOrProfile ?? "" }),

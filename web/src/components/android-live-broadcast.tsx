@@ -21,7 +21,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, sseUrl } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
@@ -374,19 +374,14 @@ export function AndroidLiveBroadcast({ taskId }: { taskId?: string }) {
     <Card className="flex h-full flex-col">
       <CardHeader className="gap-2 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-              <RadioIcon className={cn("size-4", live ? "animate-pulse text-emerald-500" : "text-muted-foreground")} />
-              Visual Operations Broadcast
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Live actions from Planner, Workers, Main Agent & Auto alongside Goals, Intents, Hints, Facts, and Vulnerabilities.
-            </CardDescription>
-          </div>
+          <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+            <RadioIcon className={cn("size-4", live ? "animate-pulse text-emerald-500" : "text-muted-foreground")} />
+            Broadcast
+          </CardTitle>
           <div className="flex flex-wrap items-center gap-1.5">
             {!taskId && tasks.length > 0 && (
               <Select value={selectedTaskId} onValueChange={setSelectedTaskId}>
-                <SelectTrigger className="h-8 w-56 text-xs">
+                <SelectTrigger className="h-8 w-52 text-xs">
                   <SelectValue placeholder="Select task" />
                 </SelectTrigger>
                 <SelectContent>
@@ -399,7 +394,7 @@ export function AndroidLiveBroadcast({ taskId }: { taskId?: string }) {
               </Select>
             )}
             <Button size="sm" variant={live ? "default" : "outline"} className="h-8 text-xs" onClick={() => setLive((v) => !v)}>
-              {live ? "Live Stream On" : "Paused"}
+              {live ? "Live" : "Paused"}
             </Button>
             <Button size="icon" variant="outline" className="size-8" onClick={() => { void loadTasksAndAuto(); void loadTaskFeed(); }}>
               <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
@@ -440,12 +435,12 @@ export function AndroidLiveBroadcast({ taskId }: { taskId?: string }) {
         <div className="flex flex-wrap gap-1 pt-1">
           {(
             [
-              { key: "all", label: "All Feed", icon: LayersIcon },
-              { key: "agents", label: "Agents & Workers", icon: ActivityIcon },
-              { key: "goals", label: "Goals & Intents", icon: TargetIcon },
+              { key: "all", label: "All", icon: LayersIcon },
+              { key: "agents", label: "Agents", icon: ActivityIcon },
+              { key: "goals", label: "Goals", icon: TargetIcon },
               { key: "intel", label: "Hints & Facts", icon: FlaskConicalIcon },
-              { key: "vulns", label: "Vulnerabilities", icon: BugIcon },
-              ...(!taskId ? [{ key: "auto" as const, label: "Auto Agent", icon: SparklesIcon }] : []),
+              { key: "vulns", label: "Vulns", icon: BugIcon },
+              ...(!taskId ? [{ key: "auto" as const, label: "Auto", icon: SparklesIcon }] : []),
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;

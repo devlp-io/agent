@@ -349,6 +349,20 @@ func findEmulatorProfile(idOrAVD string) emulatorProfileInfo {
 	return defaultEmulatorProfiles()[2] // medium_aosp_11
 }
 
+func runningEmulatorAVD(ctx context.Context, serial string) string {
+	out, err := runADB(ctx, 2*time.Second, "-s", serial, "emu", "avd", "name")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(line)
+		if l != "" && l != "OK" {
+			return l
+		}
+	}
+	return ""
+}
+
 func (s *Server) getEmulatorStatus(ctx context.Context) emulatorStatusResp {
 	kvmAvail, kvmAccess := checkKVM()
 	specs := detectHostSpecs(kvmAccess)
@@ -369,6 +383,11 @@ func (s *Server) getEmulatorStatus(ctx context.Context) emulatorStatusResp {
 				resp.Serial = d.Serial
 				resp.Device = &d
 				resp.Running = d.State == "device"
+				if resp.Running {
+					if name := runningEmulatorAVD(ctx, d.Serial); name != "" {
+						resp.ActiveAVD = name
+					}
+				}
 				break
 			}
 		}
@@ -376,7 +395,9 @@ func (s *Server) getEmulatorStatus(ctx context.Context) emulatorStatusResp {
 	if s.emu != nil {
 		s.emu.mu.Lock()
 		resp.Booting = s.emu.booting && !resp.Running
-		resp.ActiveAVD = s.emu.activeAVD
+		if resp.ActiveAVD == "" {
+			resp.ActiveAVD = s.emu.activeAVD
+		}
 		resp.SetupRunning = s.emu.setupRunning
 		resp.SetupLog = s.emu.setupLog.String()
 		resp.Error = s.emu.lastErr
@@ -525,7 +546,7 @@ func (s *Server) androidEmulatorSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "message": "Emulator setup started"})
 }
 
-func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool) (string, error) {
+func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool, restart bool) (string, error) {
 	emuBin := resolveEmulatorBinary()
 	if emuBin == "" {
 		return "", fmt.Errorf("Android emulator binary not installed yet; run setup first")
@@ -556,17 +577,28 @@ func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool
 		cores = 2
 	}
 
-	if !wipe {
-		if devs, err := listAndroidDevices(ctx); err == nil {
-			for _, d := range devs {
-				if strings.HasPrefix(d.Serial, "emulator-") && d.State == "device" {
-					return d.Serial, nil
+	var existingSerial, existingAVD string
+	if devs, err := listAndroidDevices(ctx); err == nil {
+		for _, d := range devs {
+			if strings.HasPrefix(d.Serial, "emulator-") {
+				existingSerial = d.Serial
+				if d.State == "device" {
+					existingAVD = runningEmulatorAVD(ctx, d.Serial)
 				}
+				break
 			}
 		}
-	} else {
+	}
+	if existingAVD == "" && s.emu != nil {
+		s.emu.mu.Lock()
+		existingAVD = s.emu.activeAVD
+		s.emu.mu.Unlock()
+	}
+	if existingSerial != "" {
+		if !wipe && !restart && (existingAVD == avd || avd == "") {
+			return existingSerial, nil
+		}
 		_, _ = s.stopAndroidEmulator(ctx)
-		time.Sleep(1500 * time.Millisecond)
 	}
 
 	sdk := androidSDKRoot()
@@ -684,9 +716,28 @@ func (s *Server) stopAndroidEmulator(ctx context.Context) (string, error) {
 			}
 		}
 	}
+	// Wait up to 6s for emulator-5554 to exit cleanly, then force-kill QEMU if lingering.
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		stillRunning := false
+		if devs, err := listAndroidDevices(ctx); err == nil {
+			for _, d := range devs {
+				if strings.HasPrefix(d.Serial, "emulator-") {
+					stillRunning = true
+					break
+				}
+			}
+		}
+		if !stillRunning {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	_ = exec.CommandContext(ctx, "pkill", "-f", "qemu-system.*-port 5554").Run()
 	if s.emu != nil {
 		s.emu.mu.Lock()
 		s.emu.booting = false
+		s.emu.activeAVD = ""
 		s.emu.mu.Unlock()
 	}
 	if len(stopped) == 0 {
@@ -700,13 +751,14 @@ func (s *Server) androidEmulatorStart(w http.ResponseWriter, r *http.Request) {
 		AVD       string `json:"avd"`
 		ProfileID string `json:"profile_id"`
 		Wipe      bool   `json:"wipe"`
+		Restart   bool   `json:"restart"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	target := strings.TrimSpace(req.AVD)
 	if target == "" {
 		target = strings.TrimSpace(req.ProfileID)
 	}
-	serial, err := s.startAndroidEmulator(r.Context(), target, req.Wipe)
+	serial, err := s.startAndroidEmulator(r.Context(), target, req.Wipe, req.Restart)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -733,7 +785,7 @@ func (s *Server) androidEmulatorWipe(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = strings.TrimSpace(req.ProfileID)
 	}
-	serial, err := s.startAndroidEmulator(r.Context(), target, true)
+	serial, err := s.startAndroidEmulator(r.Context(), target, true, true)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

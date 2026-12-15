@@ -828,11 +828,17 @@ func (s *Server) toolAndroidEmulator() actool.CoreTool {
 				}
 				return actool.Text("Android emulator setup started in background; poll android_emulator(action='status') until avds is populated."), nil
 			case "start":
-				serial, err := s.startAndroidEmulator(ctx, req.AVD, false)
+				serial, err := s.startAndroidEmulator(ctx, req.AVD, false, false)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
 				return actool.Text("Emulator starting/ready on serial " + serial + ". Use android_device(action='devices') to verify boot completion."), nil
+			case "restart":
+				serial, err := s.startAndroidEmulator(ctx, req.AVD, false, true)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+				return actool.Text("Emulator restarting on serial " + serial), nil
 			case "stop":
 				msg, err := s.stopAndroidEmulator(ctx)
 				if err != nil {
@@ -840,7 +846,7 @@ func (s *Server) toolAndroidEmulator() actool.CoreTool {
 				}
 				return actool.Text(msg), nil
 			case "wipe":
-				serial, err := s.startAndroidEmulator(ctx, req.AVD, true)
+				serial, err := s.startAndroidEmulator(ctx, req.AVD, true, true)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
