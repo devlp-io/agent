@@ -523,10 +523,10 @@ func (s *Server) getFindingMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Curl commands for 1-click PoC execution
-	out.CurLs = extractCurlCommands(corpus)
+	out.CurLs = append(out.CurLs, extractCurlCommands(corpus)...)
 
 	// Extract compact valid JSON blocks
-	out.JSONSnippets = extractJSONSnippets(corpus, 8)
+	out.JSONSnippets = append(out.JSONSnippets, extractJSONSnippets(corpus, 8)...)
 
 	writeJSON(w, 200, out)
 }
@@ -608,7 +608,7 @@ func decodeJWTParts(tok string) (map[string]any, map[string]any) {
 func extractCurlCommands(corpus string) []monitorCurlCommand {
 	normalized := strings.ReplaceAll(corpus, "\\\r\n", " ")
 	normalized = strings.ReplaceAll(normalized, "\\\n", " ")
-	var cmds []monitorCurlCommand
+	cmds := make([]monitorCurlCommand, 0)
 	seen := map[string]bool{}
 	for _, rawLine := range strings.Split(normalized, "\n") {
 		line := strings.TrimSpace(rawLine)
@@ -670,7 +670,7 @@ func parseBasicCurl(cmd string) monitorCurlCommand {
 }
 
 func extractJSONSnippets(corpus string, limit int) []string {
-	var out []string
+	out := make([]string, 0)
 	seen := map[string]bool{}
 	for _, line := range strings.Split(corpus, "\n") {
 		tr := strings.TrimSpace(line)
@@ -1134,6 +1134,17 @@ func (s *Server) toolMonitorFinding() actool.CoreTool {
 			f, err := s.m.pg.GetFinding(fid)
 			if err != nil {
 				return actool.Errorf(fmt.Sprintf("lookup finding: %v", err)), nil
+			}
+			if f == nil {
+				// Agents often pass exploration node_id (from node_detail / list_findings); resolve it cleanly.
+				var mappedID int64
+				if qErr := s.m.pg.QueryRowContext(ctx, `SELECT id FROM findings WHERE node_id = $1 ORDER BY id DESC LIMIT 1`, fid).Scan(&mappedID); qErr == nil && mappedID > 0 {
+					fid = mappedID
+					f, err = s.m.pg.GetFinding(fid)
+					if err != nil {
+						return actool.Errorf(fmt.Sprintf("lookup finding: %v", err)), nil
+					}
+				}
 			}
 			if f == nil {
 				return actool.Errorf(fmt.Sprintf("finding #%d not found", fid)), nil
