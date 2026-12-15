@@ -346,12 +346,25 @@ func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool
 		return "", err
 	}
 
+	kvmAvail, kvmOK := checkKVM()
+	if kvmAvail && !kvmOK {
+		if pw := strings.TrimSpace(s.savedSudoPassword()); pw != "" {
+			if realSudo := findRealSudoBinary(); realSudo != "" {
+				sCmd := exec.CommandContext(ctx, realSudo, "-S", "-p", "", "chmod", "666", "/dev/kvm")
+				sCmd.Stdin = strings.NewReader(pw + "\n")
+				_ = sCmd.Run()
+				_, kvmOK = checkKVM()
+			}
+		}
+	}
+
 	args := []string{
 		"-avd", avd,
 		"-port", "5554",
 		"-no-window",
 		"-no-audio",
 		"-no-boot-anim",
+		"-no-metrics",
 		"-gpu", "swiftshader_indirect",
 		"-memory", "1536",
 		"-cores", "2",
@@ -359,15 +372,17 @@ func (s *Server) startAndroidEmulator(ctx context.Context, avd string, wipe bool
 	if wipe {
 		args = append(args, "-wipe-data", "-no-snapshot-load")
 	}
-	if _, kvmOK := checkKVM(); !kvmOK {
+	extraEnv := []string{
+		"ANDROID_SDK_ROOT=" + sdk,
+		"ANDROID_HOME=" + sdk,
+	}
+	if !kvmOK {
 		args = append(args, "-accel", "off")
+		extraEnv = append(extraEnv, "ANDROID_I_WANT_MY_TCG=yes")
 	}
 
 	cmd := exec.Command(emuBin, args...)
-	cmd.Env = append(os.Environ(),
-		"ANDROID_SDK_ROOT="+sdk,
-		"ANDROID_HOME="+sdk,
-	)
+	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
