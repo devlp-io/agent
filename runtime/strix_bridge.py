@@ -168,12 +168,20 @@ def _compose_instructions(cfg: dict[str, Any]) -> str:
         parts.append(
             "Android APK / Mobile Application Assessment Scope:\n"
             f"- Workspace directory: {ws_dir}\n"
-            f"- Uploaded app packages: {', '.join(apk_files)}\n"
-            "- Methodology: Perform complete static & reverse-engineering inspection of every APK package first using available tools "
-            "(apktool, jadx, androguard, unzip, strings, python3, grep/rg). Decode AndroidManifest.xml (check debuggable, allowBackup, exported "
-            "activities/services/receivers/providers, deep links, network_security_config, dangerous permissions), decompile DEX to Java/Smali, "
-            "extract hardcoded API keys, secrets, Firebase DB URLs, and all REST/GraphQL/WebSocket backend endpoints. Then actively probe "
-            "discovered backend APIs and authorization/auth/IDOR/business logic flows where reachable and authorized."
+            f"- Staged app packages: {', '.join(apk_files)}\n"
+            "- Split Archive Note: If any package is `.apks` / `.xapk` / `.zip`, unpack it first with `unzip -o <pkg> -d unpacked_splits` to extract `base.apk` and split APKs, then run `apktool d` and `jadx` on `base.apk`.\n"
+            "- Methodology: Perform complete static & reverse-engineering inspection using `apktool`, `jadx`, `androguard`, `unzip`, `strings`, `python3`, `rg`. Decode `AndroidManifest.xml`, inspect DEX/Smali/Flutter/ReactNative/native libs, extract hardcoded secrets, Firebase DB URLs, paid-subscription/entitlement checks, and all REST/GraphQL/WebSocket backend endpoints. "
+            "If requested or authorized to mod/unlock features, patch Smali/resources, rebuild with `apktool b`, align with `zipalign`, and sign all slices/universal APK with `apksigner`.\n"
+            "- Live Runtime & Emulator: Local `adb`, `frida`, `objection`, and virtual Android emulators are available on PATH. If `$SOMSCAN_INTERNAL_API` is set, you can boot the virtual emulator via `curl -sS -X POST \"$SOMSCAN_INTERNAL_API/emulator\" -H \"Authorization: Bearer $OPENAI_API_KEY\" -H \"Content-Type: application/json\" -d '{\"action\":\"start\"}'`, then `adb install` / `adb install-multiple` and run Frida/ADB tests."
+        )
+
+    internal_api = os.environ.get("SOMSCAN_INTERNAL_API", "").strip()
+    if internal_api:
+        parts.append(
+            "SOM-SCAN Cross-Module Integration (Create Linked Web Pentest Task):\n"
+            "- Whenever you discover live backend domains, API base URLs, or web portals related to the app and the operator asked for web pentesting or linked tasks, spawn a real linked SOM-SCAN Web Pentest task via:\n"
+            f"  `curl -sS -X POST \"{internal_api}/spawn-web-task\" -H \"Authorization: Bearer $OPENAI_API_KEY\" -H \"Content-Type: application/json\" -d '{{\"name\":\"<short name>\",\"description\":\"<backend urls & context>\",\"goal\":\"<concrete web/api attack goals>\",\"urls\":[\"https://...\"]}}'`\n"
+            "- Do NOT spawn a web task against file-hosting URLs (like files.catbox.moe) that only served the APK download."
         )
 
     parts.append(
@@ -535,6 +543,18 @@ async def _run_assessment(cfg_path: Path) -> int:
         await scan_task
 
         md_report = report_state.final_scan_result or ""
+        total_usage = getattr(report_state._llm_usage, "_total_usage", None)
+        tot_in = int(getattr(total_usage, "input_tokens", 0) or 0) if total_usage is not None else 0
+        tot_out = int(getattr(total_usage, "output_tokens", 0) or 0) if total_usage is not None else 0
+        if tot_in == 0 and tot_out == 0 and not md_report:
+            _emit(
+                {
+                    "type": "status",
+                    "status": "failed",
+                    "error": "Strix scan exited before receiving any model response (0 tokens).",
+                }
+            )
+            return 1
         if md_report:
             _emit(
                 {

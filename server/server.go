@@ -166,6 +166,7 @@ type Server struct {
 	side            *sideQuestionState
 	strix           *strixRunnerManager
 	emu             *emulatorManager
+	listenAddr      string
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -947,6 +948,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/sudo/test", s.testSudoPassword)
 	s.registerAndroidRoutes(mux)
 	s.registerEmulatorRoutes(mux)
+	s.registerStrixInternalRoutes(mux)
 	mux.HandleFunc("GET /api/report", s.getReport)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
@@ -1188,7 +1190,11 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	last := s.engine.LastActivity(t.ID)
 	paused := s.engine.IsPaused(t.ID)
 	activeCalls := s.engine.ActiveLLMCalls(t.ID)
-	running := s.engine.ReadyFor(t) && s.engine.Started(t.ID) && !paused
+	strixRunning := t.EngineType == "strix_app" && s.strix != nil && s.strix.IsRunning(t.ID)
+	running := (s.engine.ReadyFor(t) && s.engine.Started(t.ID) || strixRunning) && !paused
+	if strixRunning && activeCalls == 0 {
+		activeCalls = 1
+	}
 	// A live event-driven engine with no work is healthy idle. Only a persisted
 	// running intent without any corresponding LLM call can be considered stalled.
 	stalled := running && activeCalls == 0 && inFlight > 0 && last > 0 && time.Now().Unix()-last > 120

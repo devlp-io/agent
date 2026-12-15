@@ -204,3 +204,73 @@ print(json.dumps({"type":"status","status":"completed","summary":"APK Assessment
 		t.Fatalf("expected activities routed to intent #%d, got %d", intentID, len(acts))
 	}
 }
+
+func TestStrixArchiveURLAndSpawnWebTask(t *testing.T) {
+	if !isRemoteAppArchiveURL("https://files.catbox.moe/1ejww3.apks?dl=1") ||
+		!isRemoteAppArchiveURL("https://example.com/app.APK") ||
+		isRemoteAppArchiveURL("https://api.example.com/v1/users") {
+		t.Fatalf("isRemoteAppArchiveURL classification mismatch")
+	}
+
+	workDir := t.TempDir()
+	m, err := NewManager(workDir, "")
+	if err != nil {
+		db.SkipPGUnavailable(t, err)
+	}
+	defer m.Close()
+
+	profID, err := m.PG().SaveProfile(&db.LLMProfile{
+		Name:    fmt.Sprintf("test-strix-spawn-%d", time.Now().UnixNano()),
+		Format:  "openai",
+		BaseURL: "https://example.invalid/v1",
+		Model:   "deepseek/deepseek-chat",
+		APIKey:  "sk-test-1234",
+	})
+	if err != nil {
+		t.Fatalf("create profile: %v", err)
+	}
+	t.Cleanup(func() { _ = m.PG().DeleteProfile(profID) })
+	_ = m.PG().SetActiveProfile(profID)
+	_, _ = m.PG().UpsertPlatformUser("local-admin", "admin@test.local", "Admin", true, true)
+	_, _ = m.PG().Exec(`UPDATE platform_users SET credit_balance_micros = 5000000, reserved_balance_micros = 0, status = 'active' WHERE id IN ('local-admin', 'local-devlp')`)
+	_, _ = m.PG().Exec(`DELETE FROM tasks`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := New(ctx, m, "", workDir, workDir)
+	defer stopTestServer(t, s, cancel)
+
+	parentTask, err := s.m.CreateTaskWithOptions("APK pentest parent", "Inspect test APK and spawn web pentest", db.TaskCreateOptions{
+		Name:       "Parent APK Task",
+		EngineType: "strix_app",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handler := s.Handler()
+	spawnBody := `{"name":"Backend API Pentest","description":"API discovered in APK","goal":"Test https://api.example.org/v1 auth and IDOR","urls":["https://api.example.org"]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/internal/strix/"+parentTask.ID+"/spawn-web-task", strings.NewReader(spawnBody))
+	req.Header.Set("Authorization", "Bearer "+s.strix.bridgeSecret)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("spawn-web-task status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK     bool   `json:"ok"`
+		TaskID string `json:"task_id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if !resp.OK || resp.TaskID == "" {
+		t.Fatalf("unexpected spawn response: %s", rec.Body.String())
+	}
+	child, ok := s.m.Task(resp.TaskID)
+	if !ok || child.EngineType != "web" {
+		t.Fatalf("expected child web task, got ok=%v engine=%v", ok, child)
+	}
+	if srcs := child.lifecycleSnapshot().SourceTaskIDs; len(srcs) != 1 || strconv.FormatInt(srcs[0], 10) != parentTask.ID {
+		t.Fatalf("expected child source_task_ids=[%s], got %v", parentTask.ID, srcs)
+	}
+}

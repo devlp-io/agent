@@ -30,9 +30,15 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 		return
 	}
 	if t != nil && t.EngineType == "strix_app" {
-		// Only seed explicit http(s) URLs so uploaded .apk/.aab filenames aren't mistaken for domain names.
-		if urls := extractTaskURLs(seedText); len(urls) > 0 {
-			s.seed(t, strings.Join(urls, " "))
+		// Only seed non-archive http(s) URLs so .apk/.apks download links & file hosts aren't mistaken for target websites.
+		var webURLs []string
+		for _, u := range extractTaskURLs(seedText) {
+			if !isRemoteAppArchiveURL(u) {
+				webURLs = append(webURLs, u)
+			}
+		}
+		if len(webURLs) > 0 {
+			s.seed(t, strings.Join(webURLs, " "))
 		}
 	} else {
 		s.seed(t, seedText)

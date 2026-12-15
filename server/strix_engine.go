@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -109,16 +110,21 @@ type strixBridgeEvent struct {
 // while writing all agent activity, worker intents, endpoints, findings, and
 // token usage directly into SOM-SCAN's PostgreSQL store and SSE broadcaster.
 type strixRunnerManager struct {
-	s       *Server
-	mu      sync.Mutex
-	runs    map[string]*strixTaskRun
-	cmdHook func(ctx context.Context, cfgPath string, env []string) (*exec.Cmd, error)
+	s            *Server
+	mu           sync.Mutex
+	runs         map[string]*strixTaskRun
+	cmdHook      func(ctx context.Context, cfgPath string, env []string) (*exec.Cmd, error)
+	bridgeSecret string
+	spawnMu      sync.Mutex
+	spawned      map[string]bool
 }
 
 func newStrixRunnerManager(s *Server) *strixRunnerManager {
 	return &strixRunnerManager{
-		s:    s,
-		runs: make(map[string]*strixTaskRun),
+		s:            s,
+		runs:         make(map[string]*strixTaskRun),
+		bridgeSecret: generateBridgeSecret(),
+		spawned:      make(map[string]bool),
 	}
 }
 
@@ -367,7 +373,45 @@ func (m *strixRunnerManager) startProcess(ctx context.Context, t *Task) error {
 	if err != nil {
 		return err
 	}
-	urls := extractTaskURLs(t.Description + " " + t.Goal)
+	rawURLs := extractTaskURLs(t.Description + " " + t.Goal)
+	var urls []string
+	var archiveURLs []string
+	for _, u := range rawURLs {
+		if isRemoteAppArchiveURL(u) {
+			archiveURLs = append(archiveURLs, u)
+		} else {
+			urls = append(urls, u)
+		}
+	}
+	for _, rawAPK := range t.APKFiles {
+		trimmed := strings.TrimSpace(rawAPK)
+		if strings.HasPrefix(strings.ToLower(trimmed), "http://") || strings.HasPrefix(strings.ToLower(trimmed), "https://") {
+			archiveURLs = append(archiveURLs, trimmed)
+		}
+	}
+	for _, au := range archiveURLs {
+		m.s.engine.emitActivity(t, db.Activity{
+			Worker:  "planner",
+			Kind:    "text",
+			Summary: "Downloading remote app package: " + au,
+		})
+		dlName, dlSize, dlErr := m.downloadRemoteAPK(ctx, t, au, workspaceDir)
+		if dlErr != nil {
+			m.s.engine.emitActivity(t, db.Activity{
+				Worker:  "planner",
+				Kind:    "text",
+				IsError: true,
+				Summary: fmt.Sprintf("Failed to download %s: %v", au, dlErr),
+			})
+			continue
+		}
+		copiedAPKs = append(copiedAPKs, dlName)
+		m.s.engine.emitActivity(t, db.Activity{
+			Worker:  "planner",
+			Kind:    "text",
+			Summary: fmt.Sprintf("Downloaded %s (%.1f MB) into APK workspace", dlName, float64(dlSize)/(1024*1024)),
+		})
+	}
 
 	if len(copiedAPKs) == 0 && len(urls) == 0 {
 		// Still allow code/app testing with empty workspace if operator gave instructions,
@@ -416,7 +460,7 @@ func (m *strixRunnerManager) startProcess(ctx context.Context, t *Task) error {
 	}
 
 	runCtx, cancel := context.WithCancel(m.s.ctx)
-	env := m.buildChildEnv(prof)
+	env := m.buildChildEnv(t, prof)
 	var cmd *exec.Cmd
 	if m.cmdHook != nil {
 		cmd, err = m.cmdHook(runCtx, cfgPath, env)
@@ -487,25 +531,17 @@ func (m *strixRunnerManager) startProcess(ctx context.Context, t *Task) error {
 }
 
 func (m *strixRunnerManager) resolveTaskLLMProfile(t *Task) (*db.LLMProfile, error) {
+	if cands := m.s.orderedStrixProfiles(t); len(cands) > 0 {
+		return cands[0], nil
+	}
 	pg := m.s.m.PG()
-	snap := t.llmStateSnapshot()
-	if snap.ActiveID != nil && *snap.ActiveID > 0 {
-		if p, err := pg.ProfileByID(*snap.ActiveID); err == nil && p != nil && strings.TrimSpace(p.APIKey) != "" {
-			return p, nil
-		}
-	}
-	for _, pid := range snap.ProfileIDs {
-		if p, err := pg.ProfileByID(pid); err == nil && p != nil && strings.TrimSpace(p.APIKey) != "" {
-			return p, nil
-		}
-	}
 	if p, err := pg.ActiveProfile(); err == nil && p != nil && strings.TrimSpace(p.APIKey) != "" {
 		return p, nil
 	}
 	return nil, fmt.Errorf("no usable LLM profile with API key configured")
 }
 
-func (m *strixRunnerManager) buildChildEnv(prof *db.LLMProfile) []string {
+func (m *strixRunnerManager) buildChildEnv(t *Task, prof *db.LLMProfile) []string {
 	env := append([]string(nil), os.Environ()...)
 	model := strings.TrimSpace(prof.Model)
 	if model == "" {
@@ -526,14 +562,28 @@ func (m *strixRunnerManager) buildChildEnv(prof *db.LLMProfile) []string {
 	if baseURL != "" && prof.Format != "anthropic" && !strings.HasSuffix(baseURL, "/v1") && !strings.Contains(baseURL, "/v1/") {
 		baseURL = baseURL + "/v1"
 	}
+	apiKey := prof.APIKey
+	internalAPI := ""
+	if m.s != nil && strings.TrimSpace(m.s.listenAddr) != "" && m.bridgeSecret != "" && t != nil {
+		internalAPI = "http://" + m.s.internalLoopbackAddr() + "/api/internal/strix/" + t.ID
+		if prof.Format != "anthropic" {
+			baseURL = internalAPI + "/v1"
+			apiKey = m.bridgeSecret
+		}
+	}
 
 	overrides := map[string]string{
 		"STRIX_LLM":                    strixModel,
 		"SOMSCAN_LLM_MODEL":            model,
-		"LLM_API_KEY":                  prof.APIKey,
-		"OPENAI_API_KEY":               prof.APIKey,
+		"LLM_API_KEY":                  apiKey,
+		"OPENAI_API_KEY":               apiKey,
 		"LITELLM_LOCAL_MODEL_COST_MAP": "True",
 		"STRIX_RUNTIME_BACKEND":        "local",
+	}
+	if internalAPI != "" {
+		overrides["SOMSCAN_INTERNAL_API"] = internalAPI
+		overrides["SOMSCAN_BRIDGE_SECRET"] = m.bridgeSecret
+		overrides["SOMSCAN_TASK_ID"] = t.ID
 	}
 	if prof.Format != "anthropic" {
 		overrides["STRIX_API_TYPE"] = "chat_completions"
@@ -728,6 +778,71 @@ func (m *strixRunnerManager) stageAPKFiles(t *Task, workspaceDir string) ([]stri
 		}
 	}
 	return copied, nil
+}
+
+func isRemoteAppArchiveURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(u.Path))
+	for _, ext := range []string{".apk", ".apks", ".xapk", ".aab"} {
+		if strings.HasSuffix(p, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *strixRunnerManager) downloadRemoteAPK(ctx context.Context, t *Task, rawURL, workspaceDir string) (string, int64, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", 0, err
+	}
+	name := filepath.Base(strings.TrimRight(u.Path, "/"))
+	if name == "" || name == "." || name == "/" {
+		name = "app.apk"
+	}
+	dest := filepath.Join(workspaceDir, name)
+	if st, err := os.Stat(dest); err == nil && st.Size() > 1024 {
+		return name, st.Size(), nil
+	}
+	dlCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("User-Agent", "SOM-SCAN/2.0")
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", 0, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	outFile, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return "", 0, err
+	}
+	n, cpErr := io.Copy(outFile, io.LimitReader(resp.Body, 300<<20))
+	_ = outFile.Close()
+	if cpErr != nil {
+		return "", 0, cpErr
+	}
+	if m.s != nil && m.s.m != nil && m.s.m.Assets() != nil && t != nil {
+		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
+		_, _ = m.s.m.Assets().UpsertApp(db.UpsertAppReq{
+			Name:        name,
+			BundleID:    name,
+			Category:    "Android APK",
+			Description: "Downloaded from " + rawURL,
+			TaskID:      taskNum,
+		})
+	}
+	return name, n, nil
 }
 
 func extractTaskURLs(text string) []string {
