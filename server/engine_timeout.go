@@ -232,9 +232,6 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, budget bool) {
 	} else {
 		log.Printf("[deadline] task %s reached the timeout limit, entering the settle sequence", t.ID)
 	}
-	if t.EngineType == "strix_app" && e.strixStop != nil {
-		e.strixStop(t.ID)
-	}
 
 	// ④ wait for running workers/planners to drain (running runs enter wrap-up on their own
 	// via the clamped MaxDuration); if not drained within the grace period, hard-cancel the

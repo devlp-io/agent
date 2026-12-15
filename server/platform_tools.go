@@ -611,7 +611,14 @@ func (s *Server) toolAndroidDevice() actool.CoreTool {
 				}
 				out, err := installAPKOnDevice(ctx, serial, abs)
 				if err != nil || strings.Contains(out, "Failure") {
-					return actool.Errorf(strings.TrimSpace(out)), nil
+					msg := strings.TrimSpace(out)
+					if msg == "" && err != nil {
+						msg = err.Error()
+					}
+					if strings.Contains(msg, "INSTALL_FAILED_NO_MATCHING_ABIS") {
+						msg += "\nHint: This APK contains ARM/arm64-v8a native libraries only while the active emulator is pure AOSP x86_64 without ARM binary translation. Use android_emulator(action='setup', avd='medium_gapi_11') then android_emulator(action='start', avd='medium_gapi_11') (rooted Android 11 with ARM64->x86_64 native bridge + Frida) or connect a physical ARM64 phone."
+					}
+					return actool.Errorf(msg), nil
 				}
 				return actool.Text(strings.TrimSpace(out)), nil
 			case "uninstall":
@@ -801,14 +808,15 @@ func (s *Server) toolAndroidEmulator() actool.CoreTool {
 	return wrTool("android_emulator",
 		"Manage SOM-SCAN's built-in virtual Android Emulator (AVD) for fast, rooted dynamic APK testing without needing a physical phone.\n"+
 			"Actions:\n"+
-			"- status: check SDK/emulator installation, AVDs, and running serial (e.g. emulator-5554)\n"+
-			"- setup: install Android emulator + Android 11 x86_64 image and create somscan_avd if missing\n"+
-			"- start: boot somscan_avd headless and enable adb root\n"+
+			"- status: check SDK/emulator installation, AVDs, profiles (e.g. somscan_avd, somscan_arm64 / medium_gapi_11 for arm64-v8a Flutter/Unity APKs), and running serial\n"+
+			"- setup: install Android emulator + image and create the requested AVD/profile (pass avd='medium_gapi_11' for rooted ARM64->x86_64 bridge support, defaults to somscan_avd)\n"+
+			"- start: boot requested AVD headless and enable adb root\n"+
+			"- restart: restart running emulator cleanly\n"+
 			"- stop: shut down running emulator\n"+
 			"- wipe: cold-boot & wipe userdata for a clean retest",
 		objSchema(map[string]any{
-			"action": strParam("status | setup | start | stop | wipe"),
-			"avd":    strParam("optional AVD name (defaults to somscan_avd)"),
+			"action": strParam("status | setup | start | restart | stop | wipe"),
+			"avd":    strParam("optional AVD name or profile id (e.g. somscan_avd, somscan_low, medium_gapi_11 / somscan_arm64 for arm64-v8a apps, small_play_11)"),
 		}, "action"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var req struct {

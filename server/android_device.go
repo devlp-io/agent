@@ -144,7 +144,6 @@ func resolveFridaBinary(name string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for _, cand := range []string{
 			filepath.Join(home, ".local", "bin", name),
-			filepath.Join(home, ".strix-venv", "bin", name),
 		} {
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				return cand

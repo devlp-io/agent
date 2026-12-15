@@ -387,9 +387,9 @@ function TaskDetailInner() {
           <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
             {task.id}
           </code>
-          {task.engine_type === "strix_app" && (
+          {(task.engine_type === "apk" || task.engine_type === "strix_app") && (
             <Badge variant="outline" className="hidden text-xs font-medium sm:inline-flex">
-              APK · Strix
+              APK
             </Badge>
           )}
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />

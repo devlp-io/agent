@@ -315,7 +315,7 @@ export const api = {
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
     credentials?: TaskCredentialInput[];
-    engineType?: "web" | "strix_app";
+    engineType?: "web" | "apk" | "strix_app";
     apkFiles?: string[];
   }) =>
     post<Task>("/tasks", {

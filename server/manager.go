@@ -70,7 +70,7 @@ type Task struct {
 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
 	PlanQuietMode        bool                   `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
-	EngineType           string                 `json:"engine_type"`            // "web" | "strix_app"
+	EngineType           string                 `json:"engine_type"`            // "web" | "apk"
 	APKFiles             []string               `json:"apk_files,omitempty"`    // uploaded/staged APK or app package paths
 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt           int64                  `json:"deadline_at,omitempty"`

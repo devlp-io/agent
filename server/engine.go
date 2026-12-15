@@ -159,13 +159,6 @@ type Engine struct {
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
-
-	// Optional hooks for EngineType == "strix_app" tasks (wired by Server.initStrix).
-	strixRun   func(ctx context.Context, t *Task)
-	strixPause func(taskID string)
-	strixResume func(t *Task)
-	strixStop  func(taskID string)
-	strixSteer func(intentID int64, msg string) bool
 }
 
 type taskRuntime struct {
@@ -193,9 +186,6 @@ func (e *Engine) nextPlannerRound(taskID string) int {
 func (e *Engine) Pause(taskID string, cause error) {
 	e.paused.Store(taskID, true)
 	e.cancelExec(taskID, cause)
-	if e.strixPause != nil {
-		e.strixPause(taskID)
-	}
 }
 
 // BeginDelete installs an execution barrier before task data/files are removed.
@@ -211,9 +201,6 @@ func (e *Engine) BeginDelete(taskID string) bool {
 	e.paused.Store(taskID, true)
 	e.deleteMu.Unlock()
 	e.cancelExec(taskID, agent.AbortTaskDeleted)
-	if e.strixStop != nil {
-		e.strixStop(taskID)
-	}
 	return true
 }
 
@@ -397,9 +384,6 @@ func (e *Engine) Resume(t *Task) {
 	}
 	e.paused.Delete(t.ID)
 	t.Notify()
-	if t.EngineType == "strix_app" && e.strixResume != nil {
-		e.strixResume(t)
-	}
 }
 
 // execContextFor returns a live per-task context derived from parent, recreating
@@ -565,9 +549,6 @@ func (e *Engine) releaseWorkControl(intentID int64, run *workExecution, action s
 func (e *Engine) SteerWork(intentID int64, msg string) error {
 	if strings.TrimSpace(msg) == "" {
 		return fmt.Errorf("steering message must not be empty")
-	}
-	if e.strixSteer != nil && e.strixSteer(intentID, msg) {
-		return nil
 	}
 	e.workMu.Lock()
 	running := e.work[intentID] != nil
@@ -852,21 +833,6 @@ func (e *Engine) ReadyFor(t *Task) bool {
 // but no-op until an LLM is configured (so a task created while idle picks up
 // automatically once LLM is set from the UI).
 func (e *Engine) Run(ctx context.Context, t *Task) {
-	if t != nil && t.EngineType == "strix_app" {
-		e.deleteMu.RLock()
-		if e.IsDeleting(t.ID) {
-			e.deleteMu.RUnlock()
-			return
-		}
-		_, _ = e.started.LoadOrStore(t.ID, true)
-		e.deleteMu.RUnlock()
-		e.touch(t.ID)
-		e.startDeadlineCoordinator(ctx, t)
-		if e.strixRun != nil {
-			e.strixRun(ctx, t)
-		}
-		return
-	}
 	workers := e.m.Workers()
 	e.deleteMu.RLock()
 	if e.IsDeleting(t.ID) {

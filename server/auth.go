@@ -341,7 +341,7 @@ func hostWithPort(host, scheme string) string {
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || strings.HasPrefix(p, "/api/internal/strix/") || p == "/api/health" || p == "/api/ready" || p == "/api/platform/payments/webhook" || p == "/api/cli/connect" || p == "/api/cli/login" {
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || p == "/api/platform/payments/webhook" || p == "/api/cli/connect" || p == "/api/cli/login" {
 			h.ServeHTTP(w, r)
 			return
 		}

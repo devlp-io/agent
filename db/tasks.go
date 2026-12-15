@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -186,12 +187,14 @@ type TaskCreateOptions struct {
 	APKFiles   []string
 }
 
-// NormalizeEngineType coerces unknown/empty values to "web".
+// NormalizeEngineType coerces legacy/apk engine aliases to "apk" and unknown/empty values to "web".
 func NormalizeEngineType(raw string) string {
-	if raw == "strix_app" {
-		return "strix_app"
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "apk", "strix_app":
+		return "apk"
+	default:
+		return "web"
 	}
-	return "web"
 }
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,

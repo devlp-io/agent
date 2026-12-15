@@ -164,9 +164,7 @@ type Server struct {
 	archiveStore    *archivestore.Store
 	archiveStoreErr error
 	side            *sideQuestionState
-	strix           *strixRunnerManager
 	emu             *emulatorManager
-	listenAddr      string
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -328,7 +326,6 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
-	s.initStrix()
 	s.emu = &emulatorManager{}
 	return s
 }
@@ -948,7 +945,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/sudo/test", s.testSudoPassword)
 	s.registerAndroidRoutes(mux)
 	s.registerEmulatorRoutes(mux)
-	s.registerStrixInternalRoutes(mux)
 	mux.HandleFunc("GET /api/report", s.getReport)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
@@ -1190,11 +1186,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	last := s.engine.LastActivity(t.ID)
 	paused := s.engine.IsPaused(t.ID)
 	activeCalls := s.engine.ActiveLLMCalls(t.ID)
-	strixRunning := t.EngineType == "strix_app" && s.strix != nil && s.strix.IsRunning(t.ID)
-	running := (s.engine.ReadyFor(t) && s.engine.Started(t.ID) || strixRunning) && !paused
-	if strixRunning && activeCalls == 0 {
-		activeCalls = 1
-	}
+	running := s.engine.ReadyFor(t) && s.engine.Started(t.ID) && !paused
 	// A live event-driven engine with no work is healthy idle. Only a persisted
 	// running intent without any corresponding LLM call can be considered stalled.
 	stalled := running && activeCalls == 0 && inFlight > 0 && last > 0 && time.Now().Unix()-last > 120
@@ -1805,7 +1797,7 @@ type createTaskReq struct {
 	// Credentials: test accounts declared at creation (#3). An empty password means
 	// "agent generates": the agent registers that account and records it back.
 	Credentials []taskCredentialReq `json:"credentials,omitempty"`
-	// EngineType selects "web" (default SOM-SCAN engine) or "strix_app" (Strix APK/App engine).
+	// EngineType selects "web" (default SOM-SCAN engine) or "apk" (SOM-SCAN Mobile / APK engine).
 	EngineType string `json:"engine_type,omitempty"`
 	// APKFiles carries staged/uploaded APK or app archive paths attached during creation.
 	APKFiles []string `json:"apk_files,omitempty"`
@@ -1834,7 +1826,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if db.NormalizeEngineType(req.EngineType) == "strix_app" && len(req.APKFiles) > 0 {
+	if db.NormalizeEngineType(req.EngineType) == "apk" && (len(req.APKFiles) > 0 || hasRemoteArchiveURL(req.Description+" "+req.Goal)) {
 		if len(strings.TrimSpace(req.Goal)) < 10 {
 			writeErr(w, 400, "goal is too short (min 10 chars)")
 			return

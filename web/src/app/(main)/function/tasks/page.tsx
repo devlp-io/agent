@@ -1273,9 +1273,9 @@ const TaskRow = React.memo(function TaskRow({
       <TableCell>
         <div className="flex items-center gap-1.5">
           <StatusBadge domain="task" value={task.status} dot />
-          {task.engine_type === "strix_app" && (
+          {(task.engine_type === "apk" || task.engine_type === "strix_app") && (
             <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-medium">
-              APK · Strix
+              APK
             </Badge>
           )}
         </div>
@@ -3197,7 +3197,7 @@ function CreateTaskSheet({
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // asset coverage feature; on by default. Off = no coverage computed/displayed, no scope accumulation, scope-related tools hidden (company links unaffected)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // task-level asset intercept rules (this task only, never entering the global table)
   const [credentials, setCredentials] = React.useState<TaskCredentialInput[]>([]); // test accounts declared at creation (#3); an empty password = the agent registers that account and records it
-  const [engineType, setEngineType] = React.useState<"web" | "strix_app">("web");
+  const [engineType, setEngineType] = React.useState<"web" | "apk">("web");
   const [apkUploads, setApkUploads] = React.useState<ChatAttachment[]>([]);
   const [apkUploading, setApkUploading] = React.useState(false);
   // Method 1, file upload: files are staged under drafts/<draftId>/uploads/ before the task is created, and their absolute paths are appended to the description.
@@ -3388,10 +3388,10 @@ function CreateTaskSheet({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setEngineType("strix_app")}
+                  onClick={() => setEngineType("apk")}
                   className={cn(
                     "flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                    engineType === "strix_app"
+                    engineType === "apk"
                       ? "border-primary bg-primary/10 text-foreground"
                       : "border-border bg-background hover:bg-muted/50 text-muted-foreground",
                   )}
@@ -3399,12 +3399,12 @@ function CreateTaskSheet({
                   <SmartphoneIcon className="size-4 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold">Application / APK</div>
-                    <div className="truncate text-[11px] opacity-75">Strix Autonomous Engine</div>
+                    <div className="truncate text-[11px] opacity-75">SOM-SCAN Mobile & APK</div>
                   </div>
                 </button>
               </div>
             </div>
-            {engineType === "strix_app" && (
+            {engineType === "apk" && (
               <div className="grid gap-2 rounded-lg border border-dashed bg-muted/20 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -3512,7 +3512,7 @@ function CreateTaskSheet({
             <div className="grid gap-2">
               <div className="flex items-center justify-between">
                 <Label htmlFor="goal">{t("Goal")}</Label>
-                {engineType === "strix_app" && (
+                {engineType === "apk" && (
                   <button
                     type="button"
                     className="text-primary text-xs hover:underline"

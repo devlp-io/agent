@@ -256,8 +256,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			"timeout_seconds":        map[string]any{"type": "integer", "description": "optional: task-level timeout (seconds). When it fires, a graceful wrap-up runs and the task enters the timeout terminal state; empty or 0 = no time limit"},
 			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "optional: planner heartbeat interval (seconds). When this much time has passed since the last planning round ended/the task started with no trigger in between → run one planning round (deadlock backstop + wakes the planner to supervise in-flight workers). Empty or 0 = default 600 (10min);"},
 			"seed_first_intent":      map[string]any{"type": "boolean", "description": "optional: enable for simple tasks to issue one seed intent at creation (content = description + goal) so a worker can start testing right away without waiting for the first planner round; default false (the standard plan-then-execute flow)."},
-			"engine_type":            strParam("optional: 'web' (default SOM-SCAN web pentester) or 'strix_app' (Strix autonomous APK/application pentester)"),
-			"apk_files":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "optional: absolute paths to uploaded .apk/.aab/.xapk/.zip files for engine_type='strix_app'"},
+			"engine_type":            strParam("optional: 'web' (default SOM-SCAN web pentester) or 'apk' (SOM-SCAN native Android APK/mobile pentester)"),
+			"apk_files":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "optional: absolute paths or URLs to .apk/.apks/.aab/.xapk files for engine_type='apk'"},
 		}, "description", "goal"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -663,6 +663,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()
 	s.seedPlannerDefaultBindings()
+	s.seedPlannerSpawnTaskBinding()
 	s.seedPlannerListAssetsBinding()
 	s.seedCompanyScopeRebind()
 	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
@@ -776,7 +777,7 @@ WHERE key='add_task_scope' AND system AND description=$2`, seed.Desc, oldTaskSco
 // reaches an old DB otherwise. Preserves each tool's agent binding + enabled flag.
 // Bump the flag whenever these tools' schemas/descriptions change in code.
 func (s *Server) refreshBuiltinToolSchemas() {
-	const flag = "tool_schema_refresh_v7_list_facts_paging"
+	const flag = "tool_schema_refresh_v8_native_apk"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -1167,6 +1168,23 @@ func (s *Server) seedPlannerDefaultBindings() {
 	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"report_finding"}); err != nil {
 		log.Printf("[planner] report_finding default binding failed: %v", err)
 		return
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedPlannerSpawnTaskBinding adds "planner" and "mainagent" to spawn_task's binding ONCE
+// so an APK pentest task can automatically spawn and link a Web Pentest subtask when
+// backend domains/APIs are discovered and requested in the objective.
+func (s *Server) seedPlannerSpawnTaskBinding() {
+	const flag = "planner_spawn_task_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	for _, agentKey := range []string{"planner", "mainagent"} {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"spawn_task"}); err != nil {
+			log.Printf("[%s] spawn_task default binding failed: %v", agentKey, err)
+			return
+		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
 }

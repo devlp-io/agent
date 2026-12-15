@@ -29,8 +29,11 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	if !s.engine.beginTaskOperation(t.ID) {
 		return
 	}
-	if t != nil && t.EngineType == "strix_app" {
-		// Only seed non-archive http(s) URLs so .apk/.apks download links & file hosts aren't mistaken for target websites.
+	if isNativeAPKTask(t, seedText) {
+		// Stage uploaded APKs and download remote .apk/.apks/.xapk/.aab URLs into tasks/<id>/apks/
+		// before URL seeding & round-0 goal decomposition so file-host URLs (e.g. files.catbox.moe)
+		// are not mistaken for target websites and SOM-SCAN's Planner gets verified local paths.
+		s.prepareNativeAPKWorkspace(s.ctx, t)
 		var webURLs []string
 		for _, u := range extractTaskURLs(seedText) {
 			if !isRemoteAppArchiveURL(u) {
@@ -55,10 +58,6 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 func (s *Server) startTaskEngine(t *Task) {
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
-		return
-	}
-	if t.EngineType == "strix_app" {
-		s.startStrixTaskEngine(ctx, t)
 		return
 	}
 	s.engine.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
@@ -95,9 +94,6 @@ func (s *Server) occupiesConcurrencySlot(t *Task) bool {
 	// during the drain window could over-admit if deletion later aborts and the
 	// persisted running task is restored.
 	if s.engine.IsDeleting(t.ID) {
-		return true
-	}
-	if t.EngineType == "strix_app" && s.strix != nil && s.strix.IsRunning(t.ID) {
 		return true
 	}
 	return !s.engine.IsPaused(t.ID) && (s.engine.ReadyFor(t) || s.engine.ActiveLLMCalls(t.ID) > 0)
@@ -406,9 +402,20 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 		as = s.m.Assets()
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	descForGoals := t.Description
+	t.lifecycleMu.RLock()
+	apks := append([]string(nil), t.APKFiles...)
+	engType := t.EngineType
+	t.lifecycleMu.RUnlock()
+	if len(apks) > 0 {
+		descForGoals += "\n\nStaged Android application package(s) verified on disk:\n- " + strings.Join(apks, "\n- ")
+	}
+	if db.NormalizeEngineType(engType) == "apk" || len(apks) > 0 {
+		descForGoals += "\nMobile execution context: run static reverse engineering (`unzip` for `.apks`/`.xapk`, `apktool`, `jadx`, `apksigner`, `zipalign`) and dynamic testing (`android_emulator`, `android_device`, `android_frida`, `ensure_toolkit`). If the task also asks to test discovered backend/website targets in a linked Web Pentest task, decompose a clear objective so the Planner can use `spawn_task` with `source_task_ids`."
+	}
 	s.engine.BeginLLMCall(t.ID)
 	goalRuntime := s.agentsForTask(t).runtime
-	decomposed := agent.DecomposeGoalsWithProvider(ctx, goalRuntime, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit)
+	decomposed := agent.DecomposeGoalsWithProvider(ctx, goalRuntime, s.m.dir, t.Goal, descForGoals, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit)
 	s.engine.EndLLMCall(t.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {
