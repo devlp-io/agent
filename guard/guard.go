@@ -148,6 +148,12 @@ func (g *Guard) gateScope(ctx context.Context) (intercept.TargetScope, bool) {
 // rule or by the judge does not satisfy the gate; an ask and an unpinned target
 // share one approval request.
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) hook.Result {
+	// The owner's admin-managed scope comes first: no rule or approval lifts it.
+	if g.interceptor != nil {
+		if msg := g.interceptor.CheckOwnerScope(ctx, ev.ToolName, ev.Input); msg != "" {
+			return g.block(ev.ToolName, systemBlockMessage(msg), cmd)
+		}
+	}
 	if g.targetOnly && g.interceptor != nil {
 		// The planner and the main agent run Bash too (#124, F11): the built-in
 		// deny rules apply to them, before the target gate. User rules and the

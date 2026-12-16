@@ -221,6 +221,8 @@ type Interceptor struct {
 	// toolProxy reports whether one tool's own configuration routes its traffic
 	// through a proxy (nil = no). Injected by the server layer.
 	toolProxy func(string) bool
+	// ownerScope refuses calls outside the session owner's allowlist (nil = off).
+	ownerScope OwnerScopeFunc
 	// derivedExempt lists the endpoints of the platform's own services (nil =
 	// none). Injected by the server layer. See SetDerivedExemptions.
 	derivedExempt func() []string

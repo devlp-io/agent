@@ -100,7 +100,7 @@ export function LayoutControls() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="icon">
+        <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-primary">
           <Settings />
         </Button>
       </PopoverTrigger>

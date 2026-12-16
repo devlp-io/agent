@@ -194,12 +194,7 @@ function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
         aria-disabled={item.disabled}
         tooltip={item.title}
         isActive={isActive}
-        className={cn(
-          "relative rounded-lg transition-all duration-150",
-          isActive
-            ? "bg-primary/10 font-medium text-primary shadow-2xs before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-0.5 before:rounded-full before:bg-primary hover:bg-primary/15 hover:text-primary"
-            : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
-        )}
+        className={cn("rounded-lg transition-colors duration-150", !isActive && "text-sidebar-foreground")}
       >
         <Link
           prefetch={false}

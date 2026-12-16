@@ -88,7 +88,7 @@ export default function DevicesPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Connected Devices</h1>
           <p className="text-sm text-muted-foreground">
-            Link your local SOM-SCAN CLI installations using single-use, short-lived connection tokens.
+            Link your local SOMSCAN CLI installations using single-use, short-lived connection tokens.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -153,7 +153,7 @@ export default function DevicesPage() {
               ) : (
                 devices.map((d) => (
                   <TableRow key={d.id}>
-                    <TableCell className="font-medium">{d.device_name || "SOM-SCAN CLI"}</TableCell>
+                    <TableCell className="font-medium">{d.device_name || "SOMSCAN CLI"}</TableCell>
                     <TableCell className="font-mono text-xs">{d.device_id}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {d.os}/{d.arch}

@@ -3383,7 +3383,7 @@ function CreateTaskSheet({
                   <GlobeIcon className="size-4 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold">Web Pentester</div>
-                    <div className="truncate text-[11px] opacity-75">SOM-SCAN Planner & Workers</div>
+                    <div className="truncate text-[11px] opacity-75">SOMSCAN Planner & Workers</div>
                   </div>
                 </button>
                 <button

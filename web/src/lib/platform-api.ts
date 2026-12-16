@@ -190,6 +190,30 @@ export const platformApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  adminGetUserScope: (id: string) =>
+    http<{ scope: UserScope }>(`/admin/users/${encodeURIComponent(id)}/scope`),
+  adminSetUserScope: (id: string, body: { restricted: boolean; entries: string[]; blocked_commands: string[] }) =>
+    http<{ scope: UserScope }>(`/admin/users/${encodeURIComponent(id)}/scope`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  adminOpenInvestigation: (body: { kind: string; value: string; case_ref: string; reason: string }) =>
+    http<{ conversation_id: number; message: string }>("/admin/investigations", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  adminEmergencyStop: () => http<{ stopped: boolean }>("/admin/emergency-stop"),
+  adminSetEmergencyStop: (stopped: boolean) =>
+    http<{ stopped: boolean; paused_tasks: number }>("/admin/emergency-stop", {
+      method: "POST",
+      body: JSON.stringify({ stopped }),
+    }),
+  myDomains: () => http<{ restricted: boolean; entries: string[] }>("/platform/domains"),
+  verifyDomain: (domain: string, verify: boolean) =>
+    http<{ domain: string; record_name: string; record_value: string; verified: boolean }>("/platform/domains", {
+      method: "POST",
+      body: JSON.stringify({ domain, verify }),
+    }),
   adminBilling: () =>
     http<{
       summary: {
@@ -232,6 +256,13 @@ export const platformApi = {
       body: JSON.stringify(body),
     }),
 };
+
+export interface UserScope {
+  user_id: string;
+  restricted: boolean;
+  entries: string[];
+  blocked_commands: string[];
+}
 
 export interface ToolkitItemStatus {
   binary: string;

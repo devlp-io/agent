@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { BuildingIcon, CheckIcon, ChevronsUpDown, LayersIcon } from "lucide-react";
+import { BuildingIcon, CheckIcon, ChevronsUpDown } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,18 @@ import { api } from "@/lib/api";
 import type { Company } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useCompanyStore } from "@/stores/company/company-store";
+
+// Two overlapping org cards, drawn to match the lucide icons around it
+// (BuildingIcon, CheckIcon): stands for "every company" without reaching for
+// a generic stock "layers" glyph.
+function AllCompaniesIcon({ className }: { readonly className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
+      <rect x="3.5" y="3.5" width="12" height="12" rx="3" />
+      <path d="M8 20.5h9a3 3 0 0 0 3-3v-9" />
+    </svg>
+  );
+}
 
 // The active company narrows every page that reads assets. "All companies" is
 // the default and the way back out; it is never persisted as a sentinel, the
@@ -88,7 +100,7 @@ export function CompanySwitcher() {
                 </Avatar>
               ) : (
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-accent">
-                  <LayersIcon className="size-4" />
+                  <AllCompaniesIcon className="size-4" />
                 </div>
               )}
               <div className="grid flex-1 text-left leading-tight">
@@ -111,7 +123,7 @@ export function CompanySwitcher() {
                 <CommandEmpty>{error ? t("Failed to load companies") : t("No company found")}</CommandEmpty>
                 <CommandGroup>
                   <CommandItem value="__all__ all companies" onSelect={() => select(null)}>
-                    <LayersIcon className="size-4" />
+                    <AllCompaniesIcon className="size-4" />
                     <span className="flex-1 truncate">{t("All companies")}</span>
                     <CheckIcon className={cn("size-4", companyId === null ? "opacity-100" : "opacity-0")} />
                   </CommandItem>

@@ -1,20 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import {
-  AlertTriangle,
-  ArrowLeft,
-  Eye,
-  EyeOff,
-  Loader2,
-  Shield,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck, Sparkles } from "lucide-react";
 
+import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,34 +17,8 @@ import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
-import {
-  firebaseSendPasswordReset,
-  firebaseSignIn,
-  firebaseSignUp,
-  isFirebaseConfigured,
-} from "@/lib/firebase-auth";
+import { firebaseSendPasswordReset, firebaseSignIn, firebaseSignUp, isFirebaseConfigured } from "@/lib/firebase-auth";
 import { platformApi } from "@/lib/platform-api";
-
-const HERO_SLIDES = [
-  {
-    title: "Autonomous SecOps Starts Here",
-    description:
-      "Orchestrate penetration tests, triage verified findings, and keep security teams aligned from a unified SOM-SCAN console.",
-    tagline: "Empower Teams with Smarter Security Insights",
-  },
-  {
-    title: "45+ Red-Team Toolkits Ready",
-    description:
-      "Run scoped reconnaissance, automated vulnerability scanning, and browser verification with self-healing toolchain installs.",
-    tagline: "Continuous Offense-Informed Defense",
-  },
-  {
-    title: "Isolated Workspaces & Telemetry",
-    description:
-      "Inspect live agent execution, HTTP traffic recordings, and precise token billing inside each isolated operator account.",
-    tagline: "Scoped, Audited & Enterprise-Grade",
-  },
-] as const;
 
 const REMEMBER_IDENTIFIER_KEY = "somscan_remember_identifier";
 
@@ -65,7 +32,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
-  const [activeSlide, setActiveSlide] = useState(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -101,13 +67,6 @@ export default function LoginPage() {
       setRememberMe(true);
     }
   }, [firebaseEnabled]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setActiveSlide((prev) => (prev + 1) % HERO_SLIDES.length);
-    }, 6500);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     // Already signed in — go straight to the main UI (static export has no middleware to do this redirect).
@@ -202,19 +161,17 @@ export default function LoginPage() {
       setAuthTab("reset");
       return;
     }
-    setNotice("Local workspace passwords can be reset by your SOM-SCAN admin in Admin Console -> Users.");
+    setNotice("Local workspace passwords can be reset by your SOMSCAN admin in Admin Console -> Users.");
   }
-
-  const slide = HERO_SLIDES[activeSlide] ?? HERO_SLIDES[0];
 
   if (checking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#EAEBFF] via-[#F7F5FD] to-[#FBF1EC]">
-        <div className="flex items-center gap-2.5 rounded-full bg-white/90 px-5 py-2.5 text-sm font-medium text-slate-600 shadow-sm">
-          <Loader2 className="size-4 animate-spin text-indigo-600" />
-          <span>Initializing SOM-SCAN...</span>
-        </div>
-      </div>
+      <AuthShell>
+        <p className="flex items-center justify-center gap-2 text-sm text-zinc-500">
+          <Loader2 className="size-4 animate-spin" />
+          Loading
+        </p>
+      </AuthShell>
     );
   }
 
@@ -226,363 +183,238 @@ export default function LoginPage() {
       ? !email || (authTab !== "reset" && (!password || !agreed))
       : authTab !== "reset" && (!password || !agreed));
 
+  const switchTab = (tab: "signin" | "signup") => {
+    setAuthTab(tab);
+    setError("");
+    setNotice("");
+  };
+
   return (
-    <div
-      className="relative flex min-h-screen w-full items-center justify-center overflow-hidden p-4 sm:p-8"
-      style={{
-        background:
-          "linear-gradient(128deg, #E7E8FD 0%, #F4F2FC 45%, #FBF3F7 78%, #FDF3EA 100%)",
-      }}
-    >
-      {/* Subtle diagonal ambient light ribbons matching the clean pastel canvas */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-36 -left-32 h-[520px] w-[760px] -rotate-12 rounded-full bg-white/35 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-24 -bottom-32 h-[480px] w-[680px] -rotate-12 rounded-full bg-[#FDECE4]/70 blur-3xl"
-      />
+    <AuthShell>
+      <h1 className="text-2xl font-semibold tracking-tight">
+        {authTab === "reset" ? "Reset password" : authTab === "signup" ? "Create an account" : "Sign in"}
+      </h1>
 
-      {/* Main split card container */}
-      <div className="relative z-10 grid w-full max-w-[1040px] overflow-hidden rounded-[28px] bg-white p-3 shadow-[0_24px_70px_-15px_rgba(30,41,82,0.14)] sm:p-4 lg:min-h-[640px] lg:grid-cols-[1fr_1.06fr] lg:gap-4 lg:p-5">
-        {/* Left column: Authentication Form */}
-        <div className="flex flex-col justify-between px-4 py-6 sm:px-8 lg:px-10 lg:py-8">
-          <div className="mx-auto w-full max-w-[360px] flex-1 flex flex-col justify-center">
-            {/* Brand Header */}
-            <div className="flex flex-col items-center text-center">
-              <Link href="/" className="group inline-flex items-center gap-2 focus:outline-none">
-                <img
-                  src="/somscan-logo.svg"
-                  alt="SOM-SCAN"
-                  className="size-8 rounded-lg transition-transform group-hover:scale-105"
-                />
-                <span className="bg-gradient-to-r from-[#2563EB] via-[#5B4CE6] to-[#9333EA] bg-clip-text text-xl font-extrabold tracking-tight text-transparent">
-                  SOM-SCAN
-                </span>
-              </Link>
+      {authTab !== "reset" ? (
+        <div className="mt-6 flex gap-6 border-b border-zinc-200 dark:border-zinc-800">
+          {(
+            [
+              { tab: "signin", label: "Sign in" },
+              { tab: "signup", label: "Sign up" },
+            ] as const
+          ).map(({ tab, label }) => (
+            <button
+              key={tab}
+              type="button"
+              aria-pressed={authTab === tab}
+              onClick={() => switchTab(tab)}
+              className={`-mb-px border-b-2 pb-2.5 text-sm font-medium ${
+                authTab === tab
+                  ? "border-blue-700 dark:border-blue-500"
+                  : "border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => switchTab("signin")}
+          className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-blue-700 dark:text-blue-400"
+        >
+          <ArrowLeft className="size-3.5" />
+          Back to sign in
+        </button>
+      )}
 
-              <h1 className="mt-4 text-[26px] font-bold tracking-tight text-[#141827]">
-                {authTab === "reset"
-                  ? "Reset Password"
-                  : authTab === "signup"
-                    ? "Create Your Account"
-                    : "Welcome to SOM-SCAN"}
-              </h1>
-            </div>
-
-            {/* Segmented Sign In / Sign Up pill switcher */}
-            {authTab !== "reset" ? (
-              <div className="mt-6 grid grid-cols-2 rounded-xl border border-slate-200/80 bg-[#F8F9FC] p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthTab("signin");
-                    setError("");
-                    setNotice("");
-                  }}
-                  className={`rounded-lg py-2 text-xs font-semibold transition-all ${
-                    authTab === "signin"
-                      ? "bg-white text-[#141827] shadow-[0_1px_4px_rgba(15,23,42,0.08)]"
-                      : "text-slate-400 hover:text-slate-700"
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthTab("signup");
-                    setError("");
-                    setNotice("");
-                  }}
-                  className={`rounded-lg py-2 text-xs font-semibold transition-all ${
-                    authTab === "signup"
-                      ? "bg-white text-[#141827] shadow-[0_1px_4px_rgba(15,23,42,0.08)]"
-                      : "text-slate-400 hover:text-slate-700"
-                  }`}
-                >
-                  Sign Up
-                </button>
-              </div>
-            ) : (
+      {/* Form */}
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        {isLocalSignupNotice ? (
+          <div className="rounded-md border p-4 text-sm leading-relaxed">
+            <p className="font-semibold">Self-Hosted Workspace Provisioning</p>
+            <p className="mt-1 text-zinc-600 dark:text-zinc-400">
+              New local operator accounts are provisioned by your SOMSCAN administrator in Admin Console, or during
+              initial workspace setup.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setAuthTab("signin");
-                  setError("");
-                  setNotice("");
-                }}
-                className="mt-4 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                onClick={() => setAuthTab("signin")}
+                className="rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-800"
               >
-                <ArrowLeft className="size-3.5" />
-                Back to Sign In
+                Sign In with Operator ID
               </button>
-            )}
-
-            {/* Form */}
-            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-              {isLocalSignupNotice ? (
-                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-4 text-left text-xs leading-relaxed text-slate-700">
-                  <p className="font-semibold text-indigo-950">Self-Hosted Workspace Provisioning</p>
-                  <p className="mt-1 text-slate-600">
-                    New local operator accounts are provisioned by your SOM-SCAN administrator in Admin Console, or during initial workspace setup.
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setAuthTab("signin")}
-                      className="rounded-full bg-[#141827] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1f253c]"
-                    >
-                      Sign In with Operator ID
-                    </button>
-                    <Link
-                      href="/setup"
-                      className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      First-Time Setup
-                    </Link>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {firebaseEnabled && authTab === "signup" && (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="displayName" className="text-xs font-medium text-slate-700">
-                        Operator Name
-                      </Label>
-                      <Input
-                        id="displayName"
-                        type="text"
-                        placeholder="e.g. Alex Carter"
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        className="h-11 rounded-xl border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:border-indigo-500 focus-visible:ring-indigo-500/20"
-                      />
-                    </div>
-                  )}
-
-                  {firebaseEnabled ? (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="email" className="text-xs font-medium text-slate-700">
-                        {authTab === "signin" ? "Email or Operator ID" : "Work Email"}
-                      </Label>
-                      <Input
-                        id="email"
-                        type={authTab === "signin" ? "text" : "email"}
-                        placeholder={authTab === "signin" ? "operator@somscan.io or username" : "operator@company.com"}
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        autoFocus
-                        className="h-11 rounded-xl border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:border-indigo-500 focus-visible:ring-indigo-500/20"
-                      />
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="username" className="text-xs font-medium text-slate-700">
-                        Email or Username
-                      </Label>
-                      <Input
-                        id="username"
-                        type="text"
-                        placeholder="SOM-SCAN"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        className="h-11 rounded-xl border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:border-indigo-500 focus-visible:ring-indigo-500/20"
-                      />
-                    </div>
-                  )}
-
-                  {authTab !== "reset" && (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="password" className="text-xs font-medium text-slate-700">
-                        Password
-                      </Label>
-                      <div className="relative">
-                        <Input
-                          id="password"
-                          type={showPassword ? "text" : "password"}
-                          placeholder="Password"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          autoFocus={!firebaseEnabled}
-                          className="h-11 rounded-xl border-slate-200 bg-white pr-10 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:border-indigo-500 focus-visible:ring-indigo-500/20"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? "Hide password" : "Show password"}
-                          className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 transition-colors hover:text-slate-600"
-                        >
-                          {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Remember me + Forgot your password row matching reference */}
-                  {authTab !== "reset" && (
-                    <div className="flex items-center justify-between pt-0.5">
-                      <div className="flex items-center gap-2">
-                        <Switch
-                          id="remember-me"
-                          size="sm"
-                          checked={rememberMe}
-                          onCheckedChange={setRememberMe}
-                          className="data-checked:bg-[#5B4CE6] data-unchecked:bg-slate-200"
-                        />
-                        <label
-                          htmlFor="remember-me"
-                          className="cursor-pointer select-none text-xs font-medium text-slate-600"
-                        >
-                          Remember me
-                        </label>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleForgotPassword}
-                        className="text-xs font-medium text-[#6C47FF] hover:text-[#5533E6] hover:underline"
-                      >
-                        Forgot your password?
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Terms of Use Agreement */}
-                  {authTab !== "reset" && (
-                    <div className="flex items-center gap-2 pt-0.5">
-                      <Checkbox
-                        id="agree-terms"
-                        checked={agreed}
-                        onCheckedChange={(v) => setAgreed(Boolean(v))}
-                        className="border-slate-300 data-[state=checked]:border-[#5B4CE6] data-[state=checked]:bg-[#5B4CE6]"
-                      />
-                      <label
-                        htmlFor="agree-terms"
-                        className="cursor-pointer select-none text-xs text-slate-500"
-                      >
-                        I have read and agree to{" "}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            setTermsOpen(true);
-                          }}
-                          className="font-medium text-[#6C47FF] hover:underline"
-                        >
-                          {t("Terms of Use")}
-                        </button>
-                      </label>
-                    </div>
-                  )}
-
-                  {notice && (
-                    <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                      {notice}
-                    </p>
-                  )}
-                  {error && (
-                    <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600">
-                      {error}
-                    </p>
-                  )}
-
-                  <Button
-                    type="submit"
-                    disabled={isSubmitDisabled}
-                    className="mt-1 h-11 w-full rounded-full bg-[#151828] text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#232842] disabled:bg-[#151828]/50"
-                  >
-                    {loading ? (
-                      <span className="inline-flex items-center gap-2">
-                        <Loader2 className="size-4 animate-spin" />
-                        <span>{t("Signing in...")}</span>
-                      </span>
-                    ) : authTab === "signup" ? (
-                      "Create account"
-                    ) : authTab === "reset" ? (
-                      "Send reset email"
-                    ) : (
-                      "Log in"
-                    )}
-                  </Button>
-                </>
-              )}
-            </form>
-
-            {/* Divider + Secondary Action */}
-            <div className="mt-5">
-              <div className="relative flex items-center justify-center py-1">
-                <div className="h-px w-full bg-slate-200/80" />
-                <span className="bg-white px-3 text-[11px] font-medium text-slate-400">or</span>
-              </div>
-
-              <Link
-                href="/"
-                className="mt-3 flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-              >
-                <Shield className="size-4 text-[#5B4CE6]" />
-                <span>Explore SOM-SCAN Overview</span>
+              <Link href="/setup" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                First-Time Setup
               </Link>
             </div>
           </div>
-        </div>
-
-        {/* Right column: Soft Lavender Hero Panel + Team Illustration */}
-        <div
-          className="relative hidden flex-col justify-between overflow-hidden rounded-[22px] pt-10 lg:flex"
-          style={{
-            background:
-              "linear-gradient(155deg, #ECEEFF 0%, #EFEAFF 52%, #E5DAFE 100%)",
-          }}
-        >
-          {/* Decorative top copy */}
-          <div className="relative z-10 px-8 text-center xl:px-10">
-            <h2 className="text-[28px] leading-tight font-bold tracking-tight text-[#111827]">
-              {slide.title}
-            </h2>
-            <p className="mx-auto mt-3 max-w-[380px] text-[13px] leading-relaxed text-slate-600">
-              {slide.description}
-            </p>
-            <p className="mt-4 inline-flex items-center justify-center gap-1.5 text-xs font-semibold italic text-slate-800">
-              <Sparkles className="size-3.5 text-amber-500" />
-              <span>{slide.tagline}</span>
-              <Sparkles className="size-3.5 text-amber-500" />
-            </p>
-
-            {/* 3-bar Carousel Indicator */}
-            <div className="mt-4 flex items-center justify-center gap-1.5" role="tablist" aria-label="Platform highlights">
-              {HERO_SLIDES.map((s, idx) => (
-                <button
-                  key={s.title}
-                  type="button"
-                  role="tab"
-                  aria-selected={idx === activeSlide}
-                  aria-label={s.title}
-                  onClick={() => setActiveSlide(idx)}
-                  className={`h-1.5 rounded-full transition-all duration-300 ${
-                    idx === activeSlide
-                      ? "w-6 bg-[#5B4CE6]"
-                      : "w-3.5 bg-white/85 hover:bg-white"
-                  }`}
+        ) : (
+          <>
+            {firebaseEnabled && authTab === "signup" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="displayName" className="text-sm font-medium">
+                  Operator Name
+                </Label>
+                <Input
+                  id="displayName"
+                  type="text"
+                  placeholder="e.g. Alex Carter"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="h-10 rounded-md text-sm"
                 />
-              ))}
-            </div>
-          </div>
+              </div>
+            )}
 
-          {/* Flat editorial illustration anchored to the bottom of the rounded panel */}
-          <div className="relative mt-4 flex w-full items-end justify-center overflow-hidden">
-            <img
-              src="/images/login-hero.jpg"
-              alt="SOM-SCAN SecOps security engineering team collaborating"
-              className="w-full max-w-[520px] select-none object-cover object-bottom mix-blend-multiply"
-              style={{
-                maskImage: "linear-gradient(to bottom, transparent 0%, black 14%, black 100%)",
-                WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, black 14%, black 100%)",
-              }}
-            />
-          </div>
-        </div>
-      </div>
+            {firebaseEnabled ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="email" className="text-sm font-medium">
+                  {authTab === "signin" ? "Email or Operator ID" : "Work Email"}
+                </Label>
+                <Input
+                  id="email"
+                  type={authTab === "signin" ? "text" : "email"}
+                  placeholder={authTab === "signin" ? "operator@somscan.io or username" : "operator@company.com"}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoFocus
+                  className="h-10 rounded-md text-sm"
+                />
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="username" className="text-sm font-medium">
+                  Email or Username
+                </Label>
+                <Input
+                  id="username"
+                  type="text"
+                  placeholder="SOM-SCAN"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="h-10 rounded-md text-sm"
+                />
+              </div>
+            )}
+
+            {authTab !== "reset" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="password" className="text-sm font-medium">
+                  Password
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoFocus={!firebaseEnabled}
+                    className="h-10 rounded-md pr-10 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-zinc-500 transition-colors hover:text-zinc-900 dark:hover:text-white"
+                  >
+                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Remember me + Forgot your password row matching reference */}
+            {authTab !== "reset" && (
+              <div className="flex items-center justify-between pt-0.5">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="remember-me"
+                    size="sm"
+                    checked={rememberMe}
+                    onCheckedChange={setRememberMe}
+                    className="data-checked:bg-blue-700"
+                  />
+                  <label
+                    htmlFor="remember-me"
+                    className="cursor-pointer select-none text-sm text-zinc-600 dark:text-zinc-400"
+                  >
+                    Remember me
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  className="text-sm font-medium text-blue-700 hover:underline dark:text-blue-400"
+                >
+                  Forgot your password?
+                </button>
+              </div>
+            )}
+
+            {/* Terms of Use Agreement */}
+            {authTab !== "reset" && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <Checkbox
+                  id="agree-terms"
+                  checked={agreed}
+                  onCheckedChange={(v) => setAgreed(Boolean(v))}
+                  className="data-[state=checked]:border-blue-700 data-[state=checked]:bg-blue-700"
+                />
+                <label
+                  htmlFor="agree-terms"
+                  className="cursor-pointer select-none text-sm text-zinc-600 dark:text-zinc-400"
+                >
+                  I have read and agree to{" "}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setTermsOpen(true);
+                    }}
+                    className="font-medium text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    {t("Terms of Use")}
+                  </button>
+                </label>
+              </div>
+            )}
+
+            {notice && (
+              <p className="rounded-md border border-emerald-600/30 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400">
+                {notice}
+              </p>
+            )}
+            {error && (
+              <p className="rounded-md border border-red-600/30 px-3 py-2 text-sm text-red-700 dark:text-red-400">
+                {error}
+              </p>
+            )}
+
+            <Button
+              type="submit"
+              disabled={isSubmitDisabled}
+              className="mt-1 h-10 w-full rounded-md bg-blue-700 text-sm font-medium text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              {loading ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>{t("Signing in...")}</span>
+                </span>
+              ) : authTab === "signup" ? (
+                "Create account"
+              ) : authTab === "reset" ? (
+                "Send reset email"
+              ) : (
+                "Log in"
+              )}
+            </Button>
+          </>
+        )}
+      </form>
 
       {/* Preserved Terms of Use & Disclaimer Modal */}
       <Dialog open={termsOpen} onOpenChange={setTermsOpen}>
@@ -592,9 +424,11 @@ export default function LoginPage() {
               <ShieldCheck className="size-5" />
             </div>
             <div className="space-y-0.5">
-              <DialogTitle className="text-base">{t("SOM-SCAN Terms of Use and Disclaimer")}</DialogTitle>
+              <DialogTitle className="text-base">{t("SOMSCAN Terms of Use and Disclaimer")}</DialogTitle>
               <p className="text-xs text-muted-foreground">
-                {t("Version v1.1 · Effective 2026-10-11 · Please read all the following terms in full before signing in")}
+                {t(
+                  "Version v1.1 · Effective 2026-10-11 · Please read all the following terms in full before signing in",
+                )}
               </p>
             </div>
           </DialogHeader>
@@ -606,7 +440,7 @@ export default function LoginPage() {
           >
             <p className="rounded-lg border bg-muted/40 p-3 text-foreground/80">
               {t(
-                'This Terms of Use and Disclaimer (the "Statement") is the agreement between you and the SOM-SCAN project authors and contributors regarding your use of this software. Please read it carefully and fully understand each provision before use, especially the disclaimer, liability-limitation, and prohibition clauses highlighted in bold or color blocks.',
+                'This Terms of Use and Disclaimer (the "Statement") is the agreement between you and the SOMSCAN project authors and contributors regarding your use of this software. Please read it carefully and fully understand each provision before use, especially the disclaimer, liability-limitation, and prohibition clauses highlighted in bold or color blocks.',
               )}
               <span className="font-medium text-foreground">
                 {" "}
@@ -625,7 +459,7 @@ export default function LoginPage() {
               </h4>
               <p className="pl-7">
                 {t(
-                  "This software (SOM-SCAN) is an open-source program released under the GNU Affero General Public License v3.0 (AGPL-3.0). You may freely use, copy, modify, and distribute it under that license; however, any derivative work (including online services provided to third parties over a network) must likewise be open-sourced under the AGPL-3.0 license with the complete corresponding source code made public to its users. The full AGPL-3.0 terms are governed by the accompanying LICENSE file.",
+                  "This software (SOMSCAN) is an open-source program released under the GNU Affero General Public License v3.0 (AGPL-3.0). You may freely use, copy, modify, and distribute it under that license; however, any derivative work (including online services provided to third parties over a network) must likewise be open-sourced under the AGPL-3.0 license with the complete corresponding source code made public to its users. The full AGPL-3.0 terms are governed by the accompanying LICENSE file.",
                 )}
               </p>
             </section>
@@ -772,6 +606,6 @@ export default function LoginPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </AuthShell>
   );
 }

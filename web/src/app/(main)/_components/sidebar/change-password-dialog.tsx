@@ -73,7 +73,7 @@ export function ChangePasswordDialog({
             <DialogTitle>{t("Change password")}</DialogTitle>
             <DialogDescription>
               {descBefore}
-              <b>SOM-SCAN</b>
+              <b>SOMSCAN</b>
               {descAfter}
             </DialogDescription>
           </DialogHeader>

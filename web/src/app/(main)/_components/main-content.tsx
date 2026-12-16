@@ -64,7 +64,7 @@ export function MainContent({ children }: { children: ReactNode }) {
   const updateBanner = latest ? (
     <div className="flex shrink-0 items-center justify-center gap-2 border-b bg-muted/50 px-4 py-1 text-xs">
       <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">
-        {t("SOM-SCAN {version} is available. See the release notes.", { version: latest })}
+        {t("SOMSCAN {version} is available. See the release notes.", { version: latest })}
       </a>
       <button
         type="button"
@@ -112,7 +112,7 @@ export function MainContent({ children }: { children: ReactNode }) {
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <LiveTasksGuide />
             {version && (
-              <span className="hidden rounded-full border border-primary/15 bg-primary/8 px-2.5 py-0.5 font-medium text-primary text-xs tabular-nums sm:inline-flex">
+              <span className="hidden rounded-full border bg-muted/50 px-2.5 py-0.5 font-medium text-muted-foreground text-xs tabular-nums sm:inline-flex">
                 {t("Version · {version}", { version })}
               </span>
             )}

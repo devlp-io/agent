@@ -337,6 +337,19 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					}
 				}
 			}
+			// A child task stays inside the scope of the calling session's owner.
+			scopeOwner := db.OwnerUserIDFromContext(ctx)
+			if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scopeOwner == "" {
+				callerID, _ := strconv.ParseInt(scope.TaskID, 10, 64)
+				owner, err := s.m.PG().OwnerOfTaskOrConversation(callerID, scope.ConversationID)
+				if err != nil {
+					return actool.Errorf("read the owner of the calling session: " + err.Error()), nil
+				}
+				scopeOwner = owner
+			}
+			if msg := s.refuseUserText(scopeOwner, a.Description+" "+a.Goal); msg != "" {
+				return actool.Errorf(msg), nil
+			}
 			ownerID, creditCode, creditMsg := s.enforceAndReserveTaskCredits(ctx)
 			if creditCode != 0 {
 				return actool.Errorf(creditMsg), nil
@@ -359,6 +372,12 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			}
 			if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
 				s.finalizeTaskCreditReserve(ctx, ownerID, id)
+				if t.OwnerUserID == "" && ownerID == "" && scopeOwner != "" {
+					if err := s.m.PG().SetTaskOwner(id, scopeOwner); err != nil {
+						return actool.Errorf("record the owner of the new task: " + err.Error()), nil
+					}
+					t.OwnerUserID = scopeOwner
+				}
 				if a.ParentRef != "" {
 					t.ParentRef = a.ParentRef
 					_ = s.m.PG().SetParentRef(id, a.ParentRef)

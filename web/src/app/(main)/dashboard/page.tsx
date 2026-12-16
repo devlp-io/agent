@@ -4,24 +4,17 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import {
-  ActivityIcon,
-  ArrowUpRightIcon,
-  BugIcon,
-  ClockIcon,
-  NetworkIcon,
-  ShieldCheckIcon,
-  TargetIcon,
-  ZapIcon,
-} from "lucide-react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { ArrowUpRightIcon } from "lucide-react";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Label, Pie, PieChart, XAxis, YAxis } from "recharts";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
 import type {
   Activity,
   Agent,
@@ -40,16 +33,34 @@ import type {
   UsageStats,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { t } from "@/i18n";
-import { setVisibleInterval } from "@/lib/polling";
 import { useActiveCompany } from "@/stores/company/company-store";
 
 // ── chart constants ───────────────────────────────────────────────────────────
 
 const dailyTrendConfig = {
-  input: { label: t("Input"), color: "hsl(217 91% 60%)" },
-  output: { label: t("Output"), color: "hsl(263 70% 60%)" },
-  cacheRead: { label: t("Cache read"), color: "hsl(160 60% 45%)" },
+  input: { label: t("Input"), color: "#1d4ed8" },
+  output: { label: t("Output"), color: "#60a5fa" },
+  cacheRead: { label: t("Cache read"), color: "#94a3b8" },
+} satisfies ChartConfig;
+
+// Severity palette: a warm critical→low ramp kept distinct from the blue accent,
+// so a glance at the donut reads risk, not brand.
+const SEVERITY_META = [
+  { key: "critical", label: t("Critical"), color: "#e11d48" },
+  { key: "high", label: t("High"), color: "#f97316" },
+  { key: "medium", label: t("Medium"), color: "#f59e0b" },
+  { key: "low", label: t("Low"), color: "#64748b" },
+] as const;
+
+const severityConfig = {
+  critical: { label: t("Critical"), color: "#e11d48" },
+  high: { label: t("High"), color: "#f97316" },
+  medium: { label: t("Medium"), color: "#f59e0b" },
+  low: { label: t("Low"), color: "#64748b" },
+} satisfies ChartConfig;
+
+const findingsTrendConfig = {
+  total: { label: t("Findings"), color: "#1d4ed8" },
 } satisfies ChartConfig;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -81,20 +92,11 @@ const ASSET_TYPE_LABELS: Record<string, string> = {
   endpoint: t("Endpoint"),
 };
 
-const ASSET_COLORS: Record<string, string> = {
-  root_domain: "bg-blue-500",
-  ip: "bg-indigo-400",
-  subdomain: "bg-violet-500",
-  app: "bg-orange-400",
-  service: "bg-cyan-500",
-  endpoint: "bg-emerald-500",
-};
-
 function statusColor(code: number): string {
-  if (code < 300) return "text-emerald-500";
-  if (code < 400) return "text-blue-400";
-  if (code < 500) return "text-amber-400";
-  return "text-red-400";
+  if (code < 300) return "text-emerald-700 dark:text-emerald-400";
+  if (code < 400) return "text-blue-700 dark:text-blue-400";
+  if (code < 500) return "text-amber-700 dark:text-amber-400";
+  return "text-red-700 dark:text-red-400";
 }
 
 function statusBg(code: number): string {
@@ -107,25 +109,14 @@ function statusBg(code: number): string {
 // ── sub-components ────────────────────────────────────────────────────────────
 
 function LiveDot({ className }: { className?: string }) {
-  return <span className={cn("inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-blue-400", className)} />;
+  return <span className={cn("inline-block size-1.5 shrink-0 rounded-full bg-blue-600", className)} />;
 }
 
-function SectionTitle({
-  icon: Icon,
-  children,
-  sub,
-}: {
-  icon: React.ElementType;
-  children: React.ReactNode;
-  sub?: React.ReactNode;
-}) {
+function SectionTitle({ children, sub }: { children: React.ReactNode; sub?: React.ReactNode }) {
   return (
     <div className="mb-3 flex items-center justify-between">
-      <div className="flex items-center gap-1.5 text-xs font-semibold">
-        <Icon className="size-3.5 text-muted-foreground" />
-        {children}
-      </div>
-      {sub && <span className="text-[10px] text-muted-foreground">{sub}</span>}
+      <h2 className="text-sm font-semibold">{children}</h2>
+      {sub && <span className="text-xs text-muted-foreground">{sub}</span>}
     </div>
   );
 }
@@ -276,6 +267,52 @@ export default function DashboardPage() {
     return m;
   }, [findings]);
 
+  // Donut slices, skipping empty severities so the ring shows only real risk.
+  const severityDonut = React.useMemo(
+    () =>
+      SEVERITY_META.map((s) => ({ key: s.key, label: s.label, color: s.color, value: findingsBySev[s.key] })).filter(
+        (s) => s.value > 0,
+      ),
+    [findingsBySev],
+  );
+
+  // Cumulative findings discovered per day over the last 30 days: shows discovery
+  // pace, the shape a stakeholder reads first.
+  const findingsTrend = React.useMemo(() => {
+    const DAY = 86_400_000;
+    // Local-midnight day index, so a finding's bucket matches the axis days below.
+    const dayIndex = (ms: number) => {
+      const d = new Date(ms);
+      d.setHours(0, 0, 0, 0);
+      return d.getTime();
+    };
+    const todayIdx = dayIndex(Date.now());
+    const startIdx = todayIdx - 29 * DAY;
+    const perDay = new Map<number, number>();
+    let before = 0;
+    for (const f of findings) {
+      const ts = Date.parse(f.ts);
+      if (Number.isNaN(ts)) continue;
+      const idx = dayIndex(ts);
+      if (idx < startIdx) {
+        before++;
+        continue;
+      }
+      perDay.set(idx, (perDay.get(idx) ?? 0) + 1);
+    }
+    const out: { day: string; total: number }[] = [];
+    let running = before;
+    for (let i = 0; i < 30; i++) {
+      const idx = startIdx + i * DAY;
+      running += perDay.get(idx) ?? 0;
+      out.push({
+        day: new Date(idx).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+        total: running,
+      });
+    }
+    return out;
+  }, [findings]);
+
   const sortedTasks = React.useMemo(
     () =>
       [...tasks]
@@ -292,7 +329,9 @@ export default function DashboardPage() {
   const recentActivity = React.useMemo(
     () =>
       [...activity]
-        .filter((a) => a.kind !== "usage")
+        // tool_result rows are raw, sentinel-wrapped tool output (<<<UNTRUSTED_OUTPUT …>>>) meant
+        // to be paired with their tool_use in the full transcript, not read standalone here.
+        .filter((a) => a.kind !== "usage" && a.kind !== "tool_result")
         .sort((a, b) => b.seq - a.seq)
         .slice(0, 6),
     [activity],
@@ -483,16 +522,20 @@ export default function DashboardPage() {
     return t(a.kind);
   }
 
-  function workerColor(w: string): string {
-    if (w === "planner") return "text-violet-400";
-    if (w === "mainagent") return "text-cyan-400";
-    return "text-blue-400";
-  }
-
-  function workerBg(w: string): string {
-    if (w === "planner") return "bg-violet-500/10 text-violet-400 border-violet-500/20";
-    if (w === "mainagent") return "bg-cyan-500/10 text-cyan-400 border-cyan-500/20";
-    return "bg-blue-500/10 text-blue-400 border-blue-500/20";
+  // activityBody renders a tool_use row's summary for display. Bash calls arrive as
+  // raw JSON ({"command":…}); pull the shell command out instead of showing the JSON.
+  function activityBody(a: Activity): string {
+    if (a.kind === "tool_use" && a.tool === "Bash") {
+      const m = a.summary.match(/"command"\s*:\s*"((?:\\.|[^"\\])*)/);
+      if (m) {
+        try {
+          return JSON.parse('"' + m[1] + '"');
+        } catch {
+          return m[1].replace(/\\(["\\/nrt])/g, (_s, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c));
+        }
+      }
+    }
+    return a.summary;
   }
 
   // ── render ────────────────────────────────────────────────────────────────
@@ -502,81 +545,83 @@ export default function DashboardPage() {
       {/* ── Header ── */}
       <div>
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">{t("Overview")}</h1>
-          <p className="text-xs text-muted-foreground">{t("System-wide status · live refresh")}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("Overview")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t("System-wide status · live refresh")}</p>
         </div>
       </div>
 
       {/* ── Row 1: 5 stat cards ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 lg:grid-cols-5">
         {/* Active tasks */}
-        <Card className="gap-1">
+        <Card className="gap-1 rounded-none ring-0">
           <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <TargetIcon className="size-3" /> {t("Active tasks")}
-            </div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">{t("Active tasks")}</div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>
+              <span className="text-3xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>
               <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
             </div>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
+          <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs">
             {(tasksByStatus.running ?? 0) > 0 && (
-              <span className="text-blue-400">{t("Exploring {count}", { count: tasksByStatus.running })}</span>
+              <span className="text-blue-700 dark:text-blue-400">
+                {t("Exploring {count}", { count: tasksByStatus.running })}
+              </span>
             )}
             {(tasksByStatus.paused ?? 0) > 0 && (
-              <span className="text-amber-400">{t("Paused {count}", { count: tasksByStatus.paused })}</span>
+              <span className="text-amber-700 dark:text-amber-400">
+                {t("Paused {count}", { count: tasksByStatus.paused })}
+              </span>
             )}
             {(tasksByStatus.done ?? 0) > 0 && (
-              <span className="text-emerald-400">{t("Completed {count}", { count: tasksByStatus.done })}</span>
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {t("Completed {count}", { count: tasksByStatus.done })}
+              </span>
             )}
             {tasks.length === 0 && <span className="text-muted-foreground">{t("No tasks")}</span>}
           </CardContent>
         </Card>
 
         {/* Confirmed findings */}
-        <Card className="gap-1">
+        <Card className="gap-1 rounded-none ring-0">
           <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <BugIcon className="size-3" /> {t("Confirmed findings")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">{t("Confirmed findings")}</div>
+            <div className="text-3xl font-semibold tabular-nums">{findings.length}</div>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-500">{t("Critical {count}", { count: findingsBySev.critical })}</span>
-            <span className="text-red-400">{t("High {count}", { count: findingsBySev.high })}</span>
-            <span className="text-amber-400">{t("Medium {count}", { count: findingsBySev.medium })}</span>
-            <span className="text-slate-400">{t("Low {count}", { count: findingsBySev.low })}</span>
+          <CardContent className="flex flex-wrap gap-2.5 text-xs">
+            <span className="text-rose-700 dark:text-rose-400">
+              {t("Critical {count}", { count: findingsBySev.critical })}
+            </span>
+            <span className="text-red-700 dark:text-red-400">{t("High {count}", { count: findingsBySev.high })}</span>
+            <span className="text-amber-700 dark:text-amber-400">
+              {t("Medium {count}", { count: findingsBySev.medium })}
+            </span>
+            <span className="text-slate-700 dark:text-slate-400">{t("Low {count}", { count: findingsBySev.low })}</span>
           </CardContent>
         </Card>
 
         {/* Asset nodes */}
-        <Card className="gap-1">
+        <Card className="gap-1 rounded-none ring-0">
           <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <NetworkIcon className="size-3" /> {t("Asset nodes")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{totalAssets}</div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">{t("Asset nodes")}</div>
+            <div className="text-3xl font-semibold tabular-nums">{totalAssets}</div>
           </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">{t("Shared across tasks")}</CardContent>
+          <CardContent className="text-xs text-muted-foreground">{t("Shared across tasks")}</CardContent>
         </Card>
 
         {/* Traffic exchanges */}
-        <Card className="gap-1">
+        <Card className="gap-1 rounded-none ring-0">
           <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ActivityIcon className="size-3" /> {t("Traffic exchanges")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">{t("Traffic exchanges")}</div>
+            <div className="text-3xl font-semibold tabular-nums">{traffic.length}</div>
           </CardHeader>
-          <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+          <CardContent className="flex items-center gap-1.5 text-xs text-muted-foreground">
             {settings?.traffic_capture ? (
               <>
                 <LiveDot />
                 <span>{t("Recording")}</span>
               </>
             ) : (
-              <Link href="/system/settings" className="text-amber-500 hover:underline">
+              <Link href="/system/settings" className="text-amber-700 dark:text-amber-400 hover:underline">
                 {t("Capture is off · required for provable findings")}
               </Link>
             )}
@@ -584,16 +629,14 @@ export default function DashboardPage() {
         </Card>
 
         {/* LLM usage */}
-        <Card className="gap-1">
+        <Card className="col-span-2 gap-1 rounded-none ring-0 lg:col-span-1">
           <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ZapIcon className="size-3" /> {t("Token usage")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">{t("Token usage")}</div>
+            <div className="text-3xl font-semibold tabular-nums">
               {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
             </div>
           </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">
+          <CardContent className="text-xs text-muted-foreground">
             {t("In {input} (incl. cache {cache}) · Out {output}", {
               input: fmtTokens(displayedTokens.input),
               cache: fmtTokens(displayedTokens.cacheRead),
@@ -604,11 +647,10 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Row 2: LLM token usage ── */}
-      <Card className="p-4">
+      <Card className="rounded-lg p-4">
         {/* Header */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <ZapIcon className="size-3.5 text-muted-foreground" />
+          <div className="flex items-center gap-1.5 text-sm font-semibold">
             {t("LLM token usage")}
             {/* Data source toggle: old = activity stats (includes historical tasks), new = the llm_usage metering ledger (more accurate, only covers data since it was enabled) */}
             <div className="ml-1 flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
@@ -632,7 +674,7 @@ export default function DashboardPage() {
                         )
                   }
                   className={cn(
-                    "rounded px-2 py-0.5 text-[9px] font-medium transition-colors",
+                    "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
                     tokenVersion === v
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
@@ -642,7 +684,7 @@ export default function DashboardPage() {
                 </button>
               ))}
             </div>
-            <span className="text-[10px] font-normal text-muted-foreground">
+            <span className="text-xs font-normal text-muted-foreground">
               {tokenVersion === "new" ? "llm_usage" : "activity"}
             </span>
           </div>
@@ -652,7 +694,7 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setTokenTab("all")}
               className={cn(
-                "rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors",
+                "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                 tokenTab === "all"
                   ? "bg-foreground text-background"
                   : "bg-muted/30 text-muted-foreground hover:text-foreground",
@@ -670,7 +712,7 @@ export default function DashboardPage() {
                   key={p.id}
                   onClick={() => setTokenTab(resolvedKey)}
                   className={cn(
-                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors",
+                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                     tokenTab === resolvedKey
                       ? "bg-foreground text-background"
                       : "bg-muted/30 text-muted-foreground hover:text-foreground",
@@ -681,10 +723,10 @@ export default function DashboardPage() {
                   {p.is_default && (
                     <span
                       className={cn(
-                        "rounded px-1 py-0 text-[8px]",
+                        "rounded px-1 py-0 text-[11px]",
                         tokenTab === resolvedKey
                           ? "bg-background/20 text-background"
-                          : "bg-emerald-500/20 text-emerald-400",
+                          : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400",
                       )}
                     >
                       {t("Default")}
@@ -702,11 +744,11 @@ export default function DashboardPage() {
           <div className="flex flex-col gap-4">
             {/* Total */}
             <div>
-              <div className="text-[10px] text-muted-foreground">{t("Total (input+output)")}</div>
-              <div className="mt-0.5 text-3xl font-bold tabular-nums tracking-tight">
+              <div className="text-xs text-muted-foreground">{t("Total (input+output)")}</div>
+              <div className="mt-0.5 text-3xl font-semibold tabular-nums tracking-tight">
                 {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
               </div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground">
+              <div className="mt-0.5 text-xs text-muted-foreground">
                 {t("{count} tasks", { count: displayedTokens.taskCount })}
               </div>
             </div>
@@ -721,25 +763,25 @@ export default function DashboardPage() {
                     label: t("Input (uncached)"),
                     value: displayedTokens.input - displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.input.color!,
-                    text: "text-blue-400",
+                    text: "text-blue-700 dark:text-blue-400",
                   },
                   {
                     label: t("Cache hits"),
                     value: displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.cacheRead.color!,
-                    text: "text-emerald-400",
+                    text: "text-emerald-700 dark:text-emerald-400",
                   },
                   {
                     label: t("Output"),
                     value: displayedTokens.output,
                     barColor: dailyTrendConfig.output.color!,
-                    text: "text-violet-400",
+                    text: "text-sky-700 dark:text-sky-400",
                   },
                 ].map(({ label, value, barColor, text }) => {
                   const pct = total > 0 ? (value / total) * 100 : 0;
                   return (
                     <div key={label}>
-                      <div className="mb-1 flex items-center justify-between text-[10px]">
+                      <div className="mb-1 flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">{label}</span>
                         <span className={cn("font-mono font-semibold tabular-nums", text)}>{fmtTokens(value)}</span>
                       </div>
@@ -761,10 +803,13 @@ export default function DashboardPage() {
               const denominator = displayedTokens.input;
               const hitPct = denominator > 0 ? Math.round((displayedTokens.cacheRead / denominator) * 100) : 0;
               return (
-                <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
+                <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-xs">
                   <span className="text-muted-foreground">{t("Cache hit rate")}</span>
                   <span
-                    className={cn("font-semibold tabular-nums", hitPct > 50 ? "text-emerald-400" : "text-amber-400")}
+                    className={cn(
+                      "font-semibold tabular-nums",
+                      hitPct > 50 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400",
+                    )}
                   >
                     {hitPct}%
                   </span>
@@ -776,7 +821,7 @@ export default function DashboardPage() {
           {/* Right: daily bar chart */}
           <div className="flex min-h-0 flex-col">
             <div className="mb-2 flex items-center justify-between">
-              <div className="flex gap-3 text-[9px] text-muted-foreground">
+              <div className="flex gap-3 text-[11px] text-muted-foreground">
                 {(["input", "output", "cacheRead"] as const).map((k) => (
                   <span key={k} className="flex items-center gap-1">
                     <span
@@ -802,7 +847,7 @@ export default function DashboardPage() {
                     key={days}
                     onClick={() => setTokenDays(days)}
                     className={cn(
-                      "rounded px-2.5 py-0.5 text-[9px] font-medium transition-colors",
+                      "rounded px-2.5 py-0.5 text-[11px] font-medium transition-colors",
                       tokenDays === days
                         ? "bg-background text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground",
@@ -867,22 +912,111 @@ export default function DashboardPage() {
         </div>
       </Card>
 
+      {/* ── Row 2.5: Security posture charts ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
+        {/* Findings by severity — donut */}
+        <Card className="rounded-lg p-4 lg:col-span-2">
+          <SectionTitle sub={t("By severity")}>{t("Risk breakdown")}</SectionTitle>
+          {findings.length === 0 ? (
+            <div className="flex h-[200px] items-center justify-center text-xs text-muted-foreground">
+              {t("No confirmed findings yet")}
+            </div>
+          ) : (
+            <div className="mt-2 flex items-center gap-4">
+              <ChartContainer config={severityConfig} className="aspect-square h-[180px]">
+                <PieChart>
+                  <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
+                  <Pie data={severityDonut} dataKey="value" nameKey="label" innerRadius={52} outerRadius={78} strokeWidth={2} paddingAngle={2}>
+                    {severityDonut.map((s) => (
+                      <Cell key={s.key} fill={s.color} stroke="var(--card)" />
+                    ))}
+                    <Label
+                      content={({ viewBox }) => {
+                        if (!viewBox || !("cx" in viewBox)) return null;
+                        return (
+                          <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
+                            <tspan x={viewBox.cx} y={viewBox.cy} className="fill-foreground text-2xl font-semibold tabular-nums">
+                              {findings.length}
+                            </tspan>
+                            <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 20} className="fill-muted-foreground text-[11px]">
+                              {t("findings")}
+                            </tspan>
+                          </text>
+                        );
+                      }}
+                    />
+                  </Pie>
+                </PieChart>
+              </ChartContainer>
+              <div className="flex flex-1 flex-col gap-2">
+                {SEVERITY_META.map((s) => (
+                  <div key={s.key} className="flex items-center justify-between gap-2 text-sm">
+                    <span className="flex items-center gap-2">
+                      <span className="size-2.5 rounded-sm" style={{ backgroundColor: s.color }} />
+                      <span className="text-muted-foreground">{s.label}</span>
+                    </span>
+                    <span className="font-semibold tabular-nums">{findingsBySev[s.key]}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+
+        {/* Findings discovered over time — cumulative area */}
+        <Card className="rounded-lg p-4 lg:col-span-3">
+          <SectionTitle sub={t("Last 30 days · cumulative")}>{t("Findings over time")}</SectionTitle>
+          <ChartContainer config={findingsTrendConfig} className="mt-2 h-[180px] w-full">
+            <AreaChart data={findingsTrend} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
+              <defs>
+                <linearGradient id="findingsFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--color-total)" stopOpacity={0.3} />
+                  <stop offset="100%" stopColor="var(--color-total)" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} strokeDasharray="3 3" className="stroke-border/60" />
+              <XAxis
+                dataKey="day"
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                minTickGap={28}
+                className="text-[11px]"
+              />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                width={28}
+                allowDecimals={false}
+                className="text-[11px]"
+              />
+              <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
+              <Area
+                dataKey="total"
+                type="monotone"
+                stroke="var(--color-total)"
+                strokeWidth={2}
+                fill="url(#findingsFill)"
+                dot={false}
+              />
+            </AreaChart>
+          </ChartContainer>
+        </Card>
+      </div>
+
       {/* ── Row 3: Activity feed | Findings ── */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {/* Activity feed */}
-        <Card className="p-4">
+        <Card className="rounded-lg p-4">
           <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <ActivityIcon className="size-3.5 text-muted-foreground" />
-              {t("Activity feed")}
-            </div>
+            <div className="flex items-center gap-1.5 text-sm font-semibold">{t("Activity feed")}</div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-muted-foreground">
-                {t("{count} events", { count: activity.filter((a) => a.kind !== "usage").length })}
+              <span className="text-xs text-muted-foreground">
+                {t("{count} events", { count: activity.filter((a) => a.kind !== "usage" && a.kind !== "tool_result").length })}
               </span>
               <Link
                 href="/function/tasks"
-                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
               >
                 {t("View tasks")} <ArrowUpRightIcon className="size-3" />
               </Link>
@@ -890,11 +1024,11 @@ export default function DashboardPage() {
           </div>
 
           <div className="mb-2.5 flex flex-wrap gap-1.5">
-            {(["tool_use", "tool_result", "text", "thinking", "result"] as const).map((kind) => {
+            {(["tool_use", "text", "thinking", "result"] as const).map((kind) => {
               const count = activity.filter((a) => a.kind === kind).length;
               if (count === 0) return null;
               return (
-                <span key={kind} className="rounded border bg-muted/20 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+                <span key={kind} className="rounded border bg-muted/20 px-1.5 py-0.5 text-[11px] text-muted-foreground">
                   {t(kind)} <strong className="text-foreground/70">{count}</strong>
                 </span>
               );
@@ -907,24 +1041,14 @@ export default function DashboardPage() {
             ) : (
               recentActivity.map((a) => (
                 <div key={a.seq} className="flex gap-2.5 py-2">
-                  <span
-                    className={cn(
-                      "shrink-0 self-start rounded border px-1.5 py-0.5 font-mono text-[9px]",
-                      workerBg(a.worker),
-                    )}
-                  >
+                  <span className="shrink-0 self-start rounded border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                     {a.worker}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-medium">{kindLabel(a)}</div>
-                    <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{a.summary}</div>
+                    <div className="text-[13px] font-medium">{kindLabel(a)}</div>
+                    <div className="mt-0.5 truncate text-xs text-muted-foreground">{activityBody(a)}</div>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <Badge variant="outline" className="px-1.5 py-0 text-[9px] text-muted-foreground">
-                      {t(a.kind)}
-                    </Badge>
-                    <div className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{fmtRel(a.ts)}</div>
-                  </div>
+                  <div className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{fmtRel(a.ts)}</div>
                 </div>
               ))
             )}
@@ -932,15 +1056,12 @@ export default function DashboardPage() {
         </Card>
 
         {/* Findings */}
-        <Card className="p-4">
+        <Card className="rounded-lg p-4">
           <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <BugIcon className="size-3.5 text-muted-foreground" />
-              {t("Findings")}
-            </div>
+            <div className="flex items-center gap-1.5 text-sm font-semibold">{t("Findings")}</div>
             <Link
               href="/function/findings"
-              className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
             >
               {t("All")} <ArrowUpRightIcon className="size-3" />
             </Link>
@@ -952,23 +1073,17 @@ export default function DashboardPage() {
             ) : (
               recentFindings.map((f) => (
                 <div key={f.id} className="flex items-start gap-2 py-2">
-                  <StatusBadge
-                    domain="severity"
-                    value={f.severity}
-                    className="mt-0.5 shrink-0 px-1.5 py-0 text-[10px]"
-                  />
+                  <StatusBadge domain="severity" value={f.severity} className="mt-0.5 shrink-0 px-1.5 py-0 text-xs" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold">{f.vulnclass}</span>
+                      <span className="text-[13px] font-semibold">{f.vulnclass}</span>
                       {f.task_description && (
-                        <span className="truncate text-[10px] text-muted-foreground">{f.task_description}</span>
+                        <span className="truncate text-xs text-muted-foreground">{f.task_description}</span>
                       )}
                     </div>
-                    <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-muted-foreground">
-                      {f.summary}
-                    </div>
+                    <div className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground">{f.summary}</div>
                   </div>
-                  <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground">{fmtRel(f.ts)}</span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{fmtRel(f.ts)}</span>
                 </div>
               ))
             )}
@@ -977,17 +1092,14 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Row 4: Task table ── */}
-      <Card className="overflow-hidden p-0">
+      <Card className="overflow-x-auto rounded-lg p-0">
         <div className="flex items-center justify-between border-b px-4 py-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <ClockIcon className="size-3.5 text-muted-foreground" />
-            {t("Tasks")}
-          </div>
+          <div className="flex items-center gap-1.5 text-sm font-semibold">{t("Tasks")}</div>
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-muted-foreground">{t("{count} tasks", { count: tasks.length })}</span>
+            <span className="text-xs text-muted-foreground">{t("{count} tasks", { count: tasks.length })}</span>
             <Link
               href="/function/tasks"
-              className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
             >
               {t("All")} <ArrowUpRightIcon className="size-3" />
             </Link>
@@ -997,10 +1109,7 @@ export default function DashboardPage() {
           <thead>
             <tr className="border-b">
               {["Task", "Status", "Engine", "Goal progress", "In flight", "Last activity"].map((h) => (
-                <th
-                  key={h}
-                  className="px-4 py-2 text-left text-[9px] font-semibold uppercase tracking-widest text-muted-foreground first:pl-4"
-                >
+                <th key={h} className="px-4 py-2 text-left text-xs font-medium text-muted-foreground first:pl-4">
                   {t(h)}
                 </th>
               ))}
@@ -1021,18 +1130,14 @@ export default function DashboardPage() {
                     <td className="max-w-xs px-4 py-3">
                       <Link href={`/function/tasks/detail?id=${t.id}`} className="group flex flex-col">
                         <span className="truncate font-medium group-hover:underline">{t.description}</span>
-                        <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{t.id}</span>
+                        <span className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{t.id}</span>
                       </Link>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" />
+                      <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-xs" />
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge
-                        domain="engine"
-                        value={t.engine_mode ?? "idle"}
-                        className="px-1.5 py-0 text-[10px]"
-                      />
+                      <StatusBadge domain="engine" value={t.engine_mode ?? "idle"} className="px-1.5 py-0 text-xs" />
                     </td>
                     <td className="px-4 py-3">
                       {goalsPct !== null ? (
@@ -1067,10 +1172,8 @@ export default function DashboardPage() {
       {/* ── Row 5: Asset distribution | Traffic status codes | Interception & pending approvals ── */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         {/* Asset distribution */}
-        <Card className="p-4">
-          <SectionTitle icon={NetworkIcon} sub={t("By type")}>
-            {t("Asset distribution")}
-          </SectionTitle>
+        <Card className="rounded-lg p-4">
+          <SectionTitle sub={t("By type")}>{t("Asset distribution")}</SectionTitle>
 
           {assetByType.length === 0 ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t("No asset data")}</div>
@@ -1078,12 +1181,12 @@ export default function DashboardPage() {
             <div className="flex flex-col gap-2">
               {assetByType.map(([type, count]) => (
                 <div key={type} className="flex items-center gap-2 text-xs">
-                  <span className="w-8 shrink-0 text-right text-[10px] text-muted-foreground">
+                  <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">
                     {ASSET_TYPE_LABELS[type] ?? type}
                   </span>
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                     <div
-                      className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-slate-400")}
+                      className={cn("h-full rounded-full", "bg-blue-600")}
                       style={{ width: `${(count / assetMax) * 100}%` }}
                     />
                   </div>
@@ -1093,14 +1196,14 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <div className="mt-3 border-t pt-3 text-[10px] text-muted-foreground">
+          <div className="mt-3 border-t pt-3 text-xs text-muted-foreground">
             {t("{count} nodes in total", { count: totalAssets })}
           </div>
         </Card>
 
         {/* Traffic status codes */}
-        <Card className="p-4">
-          <SectionTitle icon={ActivityIcon} sub={t("{count} requests", { count: traffic.length })}>
+        <Card className="rounded-lg p-4">
+          <SectionTitle sub={t("{count} requests", { count: traffic.length })}>
             {t("Traffic status codes")}
           </SectionTitle>
 
@@ -1112,27 +1215,27 @@ export default function DashboardPage() {
               <div className="mb-3 flex items-end gap-2" style={{ height: 52 }}>
                 {trafficByCodes.map(({ code, n }) => (
                   <div key={code} className="flex flex-1 flex-col items-center gap-1">
-                    <span className="text-[9px] tabular-nums text-muted-foreground">{n}</span>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">{n}</span>
                     <div
                       className={cn("w-full min-h-1 rounded-sm", statusBg(code), "opacity-80")}
                       style={{ height: Math.max(4, (n / trafficMax) * 36) }}
                     />
-                    <span className={cn("text-[9px] font-mono", statusColor(code))}>{code}</span>
+                    <span className={cn("text-[11px] font-mono", statusColor(code))}>{code}</span>
                   </div>
                 ))}
               </div>
 
               <div className="border-t pt-2.5">
-                <div className="mb-1.5 text-[10px] text-muted-foreground">{t("Recent requests")}</div>
+                <div className="mb-1.5 text-xs text-muted-foreground">{t("Recent requests")}</div>
                 <div className="flex flex-col gap-1.5">
                   {recentTraffic.map((e) => (
-                    <div key={e.id} className="flex items-center gap-1.5 text-[10px]">
+                    <div key={e.id} className="flex items-center gap-1.5 text-xs">
                       <span
                         className={cn(
-                          "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
+                          "shrink-0 rounded border px-1 py-0 font-mono text-[11px]",
                           e.method === "GET"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                            : "border-blue-500/30 bg-blue-500/10 text-blue-400",
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                            : "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400",
                         )}
                       >
                         {e.method}
@@ -1141,7 +1244,7 @@ export default function DashboardPage() {
                         {e.host}
                         {e.url.replace(/^https?:\/\/[^/]+/, "").substring(0, 30)}
                       </span>
-                      <span className={cn("shrink-0 font-mono text-[9px]", statusColor(e.status))}>{e.status}</span>
+                      <span className={cn("shrink-0 font-mono text-[11px]", statusColor(e.status))}>{e.status}</span>
                     </div>
                   ))}
                 </div>
@@ -1151,19 +1254,19 @@ export default function DashboardPage() {
         </Card>
 
         {/* System status & pending approvals */}
-        <Card className="p-4">
-          <SectionTitle icon={ShieldCheckIcon}>{t("System status")}</SectionTitle>
+        <Card className="rounded-lg p-4">
+          <SectionTitle>{t("System status")}</SectionTitle>
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-              <div className="text-[10px] text-muted-foreground">{t("LLM config")}</div>
+              <div className="text-xs text-muted-foreground">{t("LLM config")}</div>
               <Badge
                 variant="outline"
                 className={cn(
-                  "text-[10px]",
+                  "text-xs",
                   stats?.llm_configured
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                    : "border-red-500/30 bg-red-500/10 text-red-400",
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400",
                 )}
               >
                 {stats?.llm_configured ? t("Configured") : t("Not configured")}
@@ -1172,22 +1275,24 @@ export default function DashboardPage() {
 
             <div className="rounded-lg border bg-muted/20 px-3 py-2">
               <div className="flex items-center justify-between">
-                <div className="text-[10px] text-muted-foreground">{t("Traffic capture")}</div>
+                <div className="text-xs text-muted-foreground">{t("Traffic capture")}</div>
                 <Badge
                   variant="outline"
                   className={cn(
-                    "text-[10px]",
+                    "text-xs",
                     settings?.traffic_capture
-                      ? "border-violet-500/30 bg-violet-500/10 text-violet-400"
-                      : "border-amber-500/30 bg-amber-500/10 text-amber-500",
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
                   )}
                 >
                   {settings?.traffic_capture ? t("On") : t("Off")}
                 </Badge>
               </div>
               {settings && !settings.traffic_capture && (
-                <p className="mt-1.5 text-[10px] leading-relaxed text-amber-500">
-                  {t("Traffic capture is off: findings stay recorded, but captured HTTP traffic is required for provable findings.")}{" "}
+                <p className="mt-1.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
+                  {t(
+                    "Traffic capture is off: findings stay recorded, but captured HTTP traffic is required for provable findings.",
+                  )}{" "}
                   <Link href="/system/settings" className="underline">
                     {t("Enable in settings")}
                   </Link>
@@ -1197,8 +1302,8 @@ export default function DashboardPage() {
 
             {activeProfile && (
               <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-                <div className="text-[10px] text-muted-foreground">{t("Active model")}</div>
-                <span className="font-mono text-[10px]">{activeProfile.model}</span>
+                <div className="text-xs text-muted-foreground">{t("Active model")}</div>
+                <span className="font-mono text-xs">{activeProfile.model}</span>
               </div>
             )}
           </div>
@@ -1206,7 +1311,7 @@ export default function DashboardPage() {
           {/* pending approvals */}
           {pendingCount > 0 && (
             <div className="mt-3">
-              <div className="mb-1.5 text-[10px] font-medium text-amber-400">
+              <div className="mb-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
                 {t("Pending approvals ({count})", { count: pendingCount })}
               </div>
               <div className="flex flex-col gap-1.5">
@@ -1217,16 +1322,16 @@ export default function DashboardPage() {
                     className="flex items-center justify-between rounded-lg border border-amber-500/20 bg-amber-500/5 px-2.5 py-2 hover:bg-amber-500/10"
                   >
                     <div className="min-w-0">
-                      <div className="text-[10px] font-medium">{p.tool_name}</div>
-                      <div className="text-[9px] text-muted-foreground">{p.agent_name}</div>
+                      <div className="text-xs font-medium">{p.tool_name}</div>
+                      <div className="text-[11px] text-muted-foreground">{p.agent_name}</div>
                     </div>
-                    <ArrowUpRightIcon className="size-3 shrink-0 text-amber-400" />
+                    <ArrowUpRightIcon className="size-3 shrink-0 text-amber-700 dark:text-amber-400" />
                   </Link>
                 ))}
                 {pendingCount > 3 && (
                   <Link
                     href="/system/intercept/approvals"
-                    className="text-center text-[10px] text-muted-foreground hover:text-foreground"
+                    className="text-center text-xs text-muted-foreground hover:text-foreground"
                   >
                     {t("{count} more…", { count: pendingCount - 3 })}
                   </Link>
@@ -1236,8 +1341,7 @@ export default function DashboardPage() {
           )}
 
           {pendingCount === 0 && (
-            <div className="mt-3 rounded-lg border bg-muted/10 px-3 py-3 text-center text-[10px] text-muted-foreground">
-              <ShieldCheckIcon className="mx-auto mb-1 size-4 text-emerald-500/50" />
+            <div className="mt-3 rounded-lg border bg-muted/10 px-3 py-3 text-center text-xs text-muted-foreground">
               {t("No pending interception approvals")}
             </div>
           )}
