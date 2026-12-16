@@ -18,6 +18,7 @@ func TestPromptSeedsDoNotCarryInjectionBlock(t *testing.T) {
 // tail: the #49 block for the roles that read target output, the untrusted-data
 // rule for the planner and the cold-digest compactor.
 func TestInjectionTailSurvivesPromptOverride(t *testing.T) {
+	t.Setenv("SOMSCAN_PERSONA", "off")
 	prev := PromptOverride()
 	t.Cleanup(func() { SetPromptOverride(prev) })
 	SetPromptOverride(func(string) (string, bool) { return "BARE BODY", true })

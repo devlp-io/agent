@@ -36,6 +36,11 @@ var noTargetTools = toolSet(
 	"update_finding_report", "get_finding_traffic", "bind_finding_traffic",
 	"get_finding_retest_context", "record_finding_retest_result",
 	"delete_assets_by_host", "create_skill", "update_skill_file",
+	// platform/host tools: they manage SOM-SCAN itself or a connected device,
+	// not a network target (their text fields can still contain host-like
+	// strings, e.g. a finding's note or an APK's package name)
+	"ensure_toolkit", "sudo_config", "android_device", "android_frida",
+	"android_emulator", "monitor_finding",
 	// the operator runs the command, not the platform
 	"ask_operator",
 	// recorded traffic

@@ -114,8 +114,17 @@ func TestEvidenceRewriteFlagMigrationAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open pre-0008: %v", err)
 	}
-	task, err := d0.CreateTask("ev-rewrite-mig", "verify 0008", nil, 0, 0)
-	if err != nil {
+	// Insert the exploration/task pair directly with only the columns this
+	// pre-0008 schema has: today's CreateTask also writes engine_type, added
+	// only by a later migration (0018).
+	task := &Task{Description: "ev-rewrite-mig", Goal: "verify 0008"}
+	if err := d0.QueryRow(`INSERT INTO explorations(description, goal) VALUES ($1,$2) RETURNING id`,
+		task.Description, task.Goal).Scan(&task.ExplorationID); err != nil {
+		d0.Close()
+		t.Fatal(err)
+	}
+	if err := d0.QueryRow(`INSERT INTO tasks(description, goal, exploration_id) VALUES ($1,$2,$3) RETURNING id`,
+		task.Description, task.Goal, task.ExplorationID).Scan(&task.ID); err != nil {
 		d0.Close()
 		t.Fatal(err)
 	}

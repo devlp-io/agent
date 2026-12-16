@@ -1238,7 +1238,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	uid := requestUserID(r)
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
-		if uid != "" && t.OwnerUserID != uid {
+		if uid != "" && t.OwnerUserID != "" && t.OwnerUserID != uid {
 			continue
 		}
 		if companyParam != "" && (companyErr != nil || !slices.Contains(t.lifecycleSnapshot().CompanyIDs, companyID)) {
