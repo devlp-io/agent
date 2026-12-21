@@ -80,11 +80,7 @@ func (h *refusalRetryHook) Stop(ctx context.Context, messages []llm.Message) (bo
 	var lastText string
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == llm.RoleAssistant {
-			for _, b := range messages[i].Content {
-				if b.Type == llm.TypeText && strings.TrimSpace(b.Text) != "" {
-					lastText += b.Text + "\n"
-				}
-			}
+			lastText = blocksText(messages[i].Content)
 			break
 		}
 	}
