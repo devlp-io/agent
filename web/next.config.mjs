@@ -11,6 +11,9 @@ const nextConfig = {
   // Prevent a parent directory's lockfile from affecting root inference and asset path generation.
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   reactCompiler: true,
+  // The dev /api proxy truncates request bodies at 10MB by default, which breaks APK uploads.
+  // Keep in step with maxChatUpload + multipart overhead in server/chatupload.go.
+  experimental: { proxyClientMaxBodySize: "513mb" },
   // Allow accessing dev resources (HMR) from LAN IPs; add or remove as needed.
   // In dev, allow any IPv4 origin to access /_next/* and HMR (unaffected by LAN IP changes).
   // Note: Next forbids a bare "*" for security; use segmented wildcards — "*.*.*.*" matches any IPv4.
