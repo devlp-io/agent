@@ -413,8 +413,10 @@ func (s *Server) pgStopConversation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"status": "stopping"})
 }
 
-// pgUndoConversationMessage stops any active run and deletes conversation_activities
-// from the given seq (inclusive) onward so the operator can undo/revert a turn.
+// pgUndoConversationMessage stops any active run, backs up the reverted activities
+// and transcript, truncates the active transcript/noa history from that message
+// onward, and deletes the corresponding conversation_activities rows so neither the
+// UI nor subsequent LLM turns retain the reverted messages.
 func (s *Server) pgUndoConversationMessage(w http.ResponseWriter, r *http.Request) {
 	pg, c, ok := s.convByID(w, r)
 	if !ok {
@@ -438,12 +440,48 @@ func (s *Server) pgUndoConversationMessage(w http.ResponseWriter, r *http.Reques
 	if cancel != nil {
 		cancel(agent.AbortChatStoppedByUser)
 	}
+	// Wait briefly for any cancelled goroutine to exit before truncating the
+	// on-disk transcript so it cannot append trailing entries afterwards.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s.chatMu.Lock()
+		stillBusy := s.chatBusy[busyKey]
+		s.chatMu.Unlock()
+		if !stillBusy {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	rows, err := pg.ListConvActivitiesFrom(c.ID, req.Seq)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+
+	var dataDir string
+	if s.m != nil {
+		dataDir = s.m.dir
+	}
+	backupRes, err := backupAndTruncateConvState(dataDir, c.ID, req.Seq, busyKey, rows)
+	if err != nil {
+		writeErr(w, 500, fmt.Sprintf("undo backup failed: %v", err))
+		return
+	}
+
 	deleted, err := pg.DeleteConvActivitiesFrom(c.ID, req.Seq)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"deleted": deleted, "seq": req.Seq})
+	writeJSON(w, 200, map[string]any{
+		"deleted":              deleted,
+		"seq":                  req.Seq,
+		"backup_dir":           backupRes.BackupDir,
+		"transcript_truncated": backupRes.TranscriptTruncated,
+		"removed_lines":        backupRes.RemovedLines,
+		"noa_reset":            backupRes.NoaReset,
+	})
 }
 
 // pgSendConversationMessage persists the human turn, then runs the agent in the

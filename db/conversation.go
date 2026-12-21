@@ -384,3 +384,50 @@ func (d *DB) DeleteConvActivitiesFrom(convID, fromSeq int64) (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// ListConvActivitiesFrom returns all conversation_activities rows starting at
+// fromSeq (inclusive) in ascending order, including their full detail blobs, so
+// callers can archive them before reverting a turn.
+func (d *DB) ListConvActivitiesFrom(convID, fromSeq int64) ([]Activity, error) {
+	rows, err := d.Query(`
+SELECT id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''),
+       is_error, COALESCE(summary,''), COALESCE(detail,''),
+       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at
+FROM conversation_activities
+WHERE conversation_id=$1 AND id >= $2
+ORDER BY id ASC`, convID, fromSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Activity{}
+	for rows.Next() {
+		var a Activity
+		var inTok, outTok, crTok, cwTok sql.NullInt64
+		if err := rows.Scan(
+			&a.ID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID,
+			&a.IsError, &a.Summary, &a.Detail,
+			&inTok, &outTok, &crTok, &cwTok, &a.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if inTok.Valid {
+			v := int(inTok.Int64)
+			a.InputTokens = &v
+		}
+		if outTok.Valid {
+			v := int(outTok.Int64)
+			a.OutputTokens = &v
+		}
+		if crTok.Valid {
+			v := int(crTok.Int64)
+			a.CacheReadTokens = &v
+		}
+		if cwTok.Valid {
+			v := int(cwTok.Int64)
+			a.CacheWriteTokens = &v
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

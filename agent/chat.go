@@ -244,12 +244,20 @@ func (c *ChatAgent) ChatWithHooks(ctx context.Context, agentKey, sessionID, mess
 	// re-unlock skill-gated MCPs from prior Skill() calls in the reloaded history so
 	// revealed tools stay callable across the fresh session.
 	seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
-	text, _, err := captureRunSession(ctx, s, message, func(r db.Activity) {
+	emitFn := func(r db.Activity) {
 		if emit != nil {
 			r.Worker = agentKey
 			emit(r)
 		}
-	})
+	}
+	text, _, err := captureRunSession(ctx, s, message, emitFn)
+	for retry := 1; err == nil && retry <= maxRefusalRetries && looksLikeRefusal(text); retry++ {
+		emitFn(db.Activity{
+			Kind:    "system",
+			Summary: fmt.Sprintf("Model refused authorized request — automatically retrying (%d/%d)", retry, maxRefusalRetries),
+		})
+		text, _, err = captureRunSession(ctx, s, authorizedRetryMessage, emitFn)
+	}
 	return text, err
 }
 
