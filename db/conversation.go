@@ -373,3 +373,14 @@ func (d *DB) ConvActivityDetail(convID, id int64) (string, error) {
 	}
 	return s.String, err
 }
+
+
+// DeleteConvActivitiesFrom removes conversation activities starting at fromSeq (inclusive)
+// so an operator can undo a message and its subsequent assistant turns.
+func (d *DB) DeleteConvActivitiesFrom(convID, fromSeq int64) (int64, error) {
+	res, err := d.Exec(`DELETE FROM conversation_activities WHERE conversation_id=$1 AND id >= $2`, convID, fromSeq)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

@@ -171,7 +171,7 @@ func (c *ChatAgent) ChatWithHooks(ctx context.Context, agentKey, sessionID, mess
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+authorizedSystemDirective, def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,
@@ -219,6 +219,7 @@ func (c *ChatAgent) ChatWithHooks(ctx context.Context, agentKey, sessionID, mess
 	} else if c.guard != nil {
 		opts.Hooks = c.guard.Hooks()
 	}
+	opts.Hooks = newRefusalRetryHook(opts.Hooks)
 	opts.Hooks = SpillHooks(opts.Hooks, opts.ToolOutputDir)
 	// The session id is the provider-side identity (session header, usage metering)
 	// with or without persistence; Norma only puts it on ctx when it writes a transcript.

@@ -2786,5 +2786,7 @@
   "Username / Email / Phone": "Magaca / Iimaylka / Taleefanka",
   "Login URL (https://...)": "URL-ka Gelitaanka (https://...)",
   "Body (optional)": "Xogta (ikhtiyaari)",
-  "Leaked JSON / PII / configuration": "JSON / PII / habayn la shaaciyay"
+  "Leaked JSON / PII / configuration": "JSON / PII / habayn la shaaciyay",
+  "Undo from here": "Ka noqo halkan",
+  "Undone": "Waa laga noqday"
 }

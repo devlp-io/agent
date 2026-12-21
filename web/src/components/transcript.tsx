@@ -11,6 +11,7 @@ import {
   PaperclipIcon,
   ShieldAlertIcon,
   Terminal,
+  Undo2Icon,
   UserIcon,
   Wrench,
   XIcon,
@@ -598,7 +599,17 @@ function parseUserBody(body: string): { text: string; attachments: MsgAttachment
   return { text: body, attachments: [] };
 }
 
-function UserRow({ step, intent, getDetail }: { step: Activity; intent?: boolean; getDetail: (seq: number) => Promise<string> }) {
+function UserRow({
+  step,
+  intent,
+  getDetail,
+  onUndo,
+}: {
+  step: Activity;
+  intent?: boolean;
+  getDetail: (seq: number) => Promise<string>;
+  onUndo?: (step: Activity) => void;
+}) {
   const Icon = intent ? CrosshairIcon : UserIcon;
   const [ref, inView] = useInView();
   // Optimistic echoes carry their detail inline; persisted rows lazy-load it on scroll.
@@ -651,7 +662,20 @@ function UserRow({ step, intent, getDetail }: { step: Activity; intent?: boolean
             {text}
           </div>
         )}
-        <ActivityTime ts={step.ts} />
+        <div className="flex items-center gap-1.5">
+          {onUndo && step.seq > 0 && !intent && (
+            <button
+              type="button"
+              onClick={() => onUndo(step)}
+              title={t("Undo from here")}
+              aria-label={t("Undo from here")}
+              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <Undo2Icon className="size-3" />
+            </button>
+          )}
+          <ActivityTime ts={step.ts} />
+        </div>
       </div>
       <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10">
         <Icon className="size-3.5 text-primary" />
@@ -709,12 +733,14 @@ function ExecView({
   chat,
   fetchDetail,
   focusedSeq,
+  onUndo,
 }: {
   activity: Activity[];
   taskId?: string;
   chat?: boolean;
   fetchDetail?: (seq: number) => Promise<string>;
   focusedSeq?: number;
+  onUndo?: (step: Activity) => void;
 }) {
   const showWorker = new Set(activity.map((a) => a.worker)).size > 1;
   // default detail fetcher: the task-scoped activity endpoint. The chat page passes
@@ -733,7 +759,7 @@ function ExecView({
             <span className="h-px flex-1 bg-border" />
           </div>
         ) : g.type === "user" ? (
-          <UserRow key={"u" + g.key} step={g.step} intent={g.intent} getDetail={getDetail} />
+          <UserRow key={"u" + g.key} step={g.step} intent={g.intent} getDetail={getDetail} onUndo={onUndo} />
         ) : g.type === "answer" ? (
           <AnswerBlock key={"a" + g.key} step={g.step} getDetail={getDetail} />
         ) : g.type === "tool" ? (
@@ -764,6 +790,7 @@ export function Transcript({
   chat,
   fetchDetail,
   focusedSeq,
+  onUndo,
 }: {
   activity: Activity[];
   live?: boolean;
@@ -771,6 +798,7 @@ export function Transcript({
   chat?: boolean;
   fetchDetail?: (seq: number) => Promise<string>;
   focusedSeq?: number;
+  onUndo?: (step: Activity) => void;
 }) {
   const transcriptRef = React.useRef<HTMLDivElement>(null);
   const [focusPadding, setFocusPadding] = React.useState(0);
@@ -786,7 +814,7 @@ export function Transcript({
   }, [focusedSeq]);
   return (
     <div ref={transcriptRef} className="flex flex-col gap-1" style={focusPadding ? { paddingBlock: focusPadding } : undefined}>
-      <ExecView activity={activity} taskId={taskId} chat={chat} fetchDetail={fetchDetail} focusedSeq={focusedSeq} />
+      <ExecView activity={activity} taskId={taskId} chat={chat} fetchDetail={fetchDetail} focusedSeq={focusedSeq} onUndo={onUndo} />
       {live && (
         <div className="flex items-center gap-2 pl-2 pt-1 text-xs text-muted-foreground">
           <span className="flex gap-1">

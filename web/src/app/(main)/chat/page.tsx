@@ -827,7 +827,27 @@ function ChatView({
               {hasMore && (
                 <div className="text-muted-foreground/70 pb-2 text-center text-[11px]">{t("Scroll up to load earlier messages…")}</div>
               )}
-              <Transcript activity={messages} live={running} chat fetchDetail={fetchDetail} focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined} />
+              <Transcript
+                activity={messages}
+                live={running}
+                chat
+                fetchDetail={fetchDetail}
+                focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
+                onUndo={(step) => {
+                  if (!conv?.id || step.seq <= 0) return;
+                  void api
+                    .undoConversationMessage(conv.id, step.seq)
+                    .then(() => {
+                      setMessages((prev) => prev.filter((m) => m.seq < step.seq));
+                      setRunning(false);
+                      if (step.detail || step.summary) {
+                        setInput((cur) => cur || (step.detail || step.summary).trim());
+                      }
+                      toast.success(t("Undone"));
+                    })
+                    .catch((e: Error) => toast.error(e.message));
+                }}
+              />
             </>
           )}
         </div>

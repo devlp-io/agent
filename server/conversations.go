@@ -413,6 +413,39 @@ func (s *Server) pgStopConversation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"status": "stopping"})
 }
 
+// pgUndoConversationMessage stops any active run and deletes conversation_activities
+// from the given seq (inclusive) onward so the operator can undo/revert a turn.
+func (s *Server) pgUndoConversationMessage(w http.ResponseWriter, r *http.Request) {
+	pg, c, ok := s.convByID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Seq int64 `json:"seq"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.Seq <= 0 {
+		writeErr(w, 400, "seq must be positive")
+		return
+	}
+	busyKey := s.convBusyKey(c.ID)
+	s.chatMu.Lock()
+	cancel := s.chatCancel[busyKey]
+	s.chatMu.Unlock()
+	if cancel != nil {
+		cancel(agent.AbortChatStoppedByUser)
+	}
+	deleted, err := pg.DeleteConvActivitiesFrom(c.ID, req.Seq)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": deleted, "seq": req.Seq})
+}
+
 // pgSendConversationMessage persists the human turn, then runs the agent in the
 // background (steps stream to conversation_activities, polled by the client). One
 // in-flight turn per conversation.
